@@ -25,7 +25,7 @@ const Call = mode === 'group' ? GroupCallView : VideoCallView;
 const root = createRoot(document.getElementById('root'));
 function render() {
   root.render(mode === 'call' || mode === 'group' ?
-    <Call user={user} chatId="chat" callData={{sessionId:'demo',callerId:'me'}} onEndCall={()=>{}} /> :
+    <Call user={user} chatId={mode === 'group' ? 'group' : 'chat'} room={{...props,chat:chats[mode==='group'?1:0]}} callData={{sessionId:'demo',callerId:'me'}} onEndCall={()=>{}} /> :
     <div className="relative flex flex-col h-screen max-w-[430px] mx-auto">
       {mode === 'chat' ? <ChatRoomView {...props} /> : <ShareSettings />}
       <LaunchNotifier {...props}/>
@@ -37,8 +37,9 @@ window.refreshFixture = render;
 const mock = `
 const snapshot = path => ({
   docs: path.endsWith('/messages') ? [
-    { id:'first',data:()=>({type:'text',senderId:'me',content:'集合は午後です',readBy:['me']}) },
-    { id:'second',data:()=>({type:'text',senderId:'me',content:'https://youtu.be/abc',readBy:['me']}) }
+    { id:'first',data:()=>({type:'text',senderId:'me',content:'集合は午後です',createdAt:new Date(2026,11,12,10).getTime(),readBy:['me']}) },
+    { id:'second',data:()=>({type:'text',senderId:'friend',content:'https://youtu.be/abc',createdAt:new Date(2026,11,11,10).getTime(),readBy:['me']}) },
+    ...(window.moreMessages || [])
   ] : [], data:()=>({}), exists:()=>false, docChanges:()=>[], forEach:()=>{}
 });
 const path = (...args) => args.join('/');
@@ -46,7 +47,16 @@ const pass = x=>x;
 module.exports = new Proxy({
   initializeApp:()=>({}), getAuth:()=>({}), getFirestore:()=>({}),
   collection:path, doc:path, query:pass, increment:pass, serverTimestamp:Date.now,
-  where:pass, orderBy:pass, limitToLast:pass, arrayUnion:pass, onSnapshot:(ref,cb)=>{cb(snapshot(ref));return ()=>{}},
+  where:pass, orderBy:pass, limitToLast:pass, arrayUnion:pass, onSnapshot:(ref,cb)=>{
+    if(ref.endsWith('/messages')) window.appendMessages=n=>{
+      const start=window.moreMessages?.length || 0;
+      window.moreMessages=[...(window.moreMessages || []),...Array.from({length:n},(_,i)=>({
+        id:'extra'+(i+start),data:()=>({type:'text',senderId:'friend',content:'テスト'+(i+start),readBy:['me']})
+      }))];
+      cb(snapshot(ref));
+    };
+    cb(snapshot(ref));return ()=>{};
+  },
   getDocs:async ref=>snapshot(ref), getDoc:async ref=>snapshot(ref), updateDoc:async()=>{},
   setDoc:async (ref,msg)=>window.writes.push(msg), addDoc:async(ref,msg)=>window.writes.push(msg),
   writeBatch:()=>{let msg,update;return {set:(ref,data)=>{msg=data},update:(ref,data)=>{update=data},commit:async()=>{
@@ -96,6 +106,7 @@ try {
     };
   });
   page.setDefaultTimeout(5000);
+  page.setDefaultNavigationTimeout(20000);
   const errors=[];
   page.on("pageerror", e=>{errors.push(e.message); console.error(e.message)});
   await page.route("**/*", route=>{
@@ -145,8 +156,23 @@ try {
   await input.press("Enter");
   await input.dispatchEvent("compositionend");
   assert.equal(await page.evaluate(()=>writes.length),0);
+  await page.locator("#chat-message-first").getByText("集合は午後です").click();
+  await button("お気に入りに追加").click();
+  await page.reload();
+  await page.locator("#chat-message-first").getByLabel("お気に入り登録済み").waitFor();
+  await page.locator("#chat-message-first").getByText("集合は午後です").click();
+  await button("転送・Keepに保存").click();
+  assert.equal(await content.inputValue(),"集合は午後です");
+  await button("テストグループ").click();
+  assert.equal(await page.evaluate(()=>writes.length),0);
+  await button("共有をキャンセル").click();
   await button("トークメニュー").click();
   await button("トークの便利機能").click();
+  await button("お気に入り").click();
+  await page.getByLabel("日付で絞り込む").fill("2026-12-12");
+  await page.getByLabel("送信者で絞り込む").selectOption("friend");
+  await page.getByText("一致するメッセージはありません。").waitFor();
+  await page.getByLabel("送信者で絞り込む").selectOption("me");
   await page.getByLabel("メッセージを検索").fill("集合");
   await fits(); await shot("chat");
   await page.getByRole("button",{name:/集合は午後/}).click();
@@ -163,6 +189,16 @@ try {
   await input.press("Enter");
   await page.waitForFunction(()=>writes.length===1);
   assert.equal(await input.inputValue(),"");
+  await page.evaluate(()=>window.appendMessages(38));
+  const scroller=page.locator("#chat-message-first").locator("..");
+  await scroller.evaluate(el=>el.scrollTop=80);
+  await button("最新のメッセージへ").waitFor();
+  await page.evaluate(()=>window.appendMessages(2));
+  await page.getByText("新着 2件").waitFor();
+  assert.equal(await scroller.evaluate(el=>el.scrollTop),80);
+  await button("最新のメッセージへ").click();
+  await button("最新のメッセージへ").waitFor({state:"hidden"});
+  console.log("PASS favorites, date and sender filters, forwarding confirmation, reading position");
   console.log("PASS chat menu, drafts, IME, search and jump, links, templates and send");
   for(const mode of ["call","group"]){
     await visit("mode="+mode);
@@ -180,6 +216,23 @@ try {
       await page.setViewportSize({width:360,height:740});
       await shot("connected");
     }
+    await button("通話中のトーク").click();
+    await page.getByText("集合は午後です").waitFor();
+    if(mode === "group") await page.getByText(/通話に参加していないメンバー/).waitFor();
+    const callInput=page.getByLabel("通話中のメッセージ");
+    await button("聞こえています").click();
+    assert.equal(await callInput.inputValue(),"聞こえています");
+    await shot("during-"+mode);
+    await fits();
+    await page.evaluate(()=>window.failNext=true);
+    await button("トークに送信").click();
+    await page.getByRole("alert").waitFor();
+    assert.equal(await callInput.inputValue(),"聞こえています");
+    await button("トークに送信").click();
+    await page.waitForFunction(()=>window.writes.some(w=>w.msg?.content==="聞こえています"));
+    assert.equal(await callInput.inputValue(),"");
+    await button("通話中のトークを閉じる").click();
+    if (mode === "call") assert.equal(await page.evaluate(()=>window.localPeer.connectionState),"connected");
     await button("通話の便利機能").click();
     if(mode === "call") {
       await page.getByText(/接続相手 1 人/).waitFor();
@@ -192,15 +245,26 @@ try {
       console.log("PASS local two-peer WebRTC, video playback, stats and parent rerender");
     }
     await page.getByLabel("通話メモ").fill("通話のメモ");
+    await button("経過時間を挿入").click();
+    assert.match(await page.getByLabel("通話メモ").inputValue(),/\[\d+:\d+\]/);
     await page.getByLabel("相手の音量").fill("35");
     await page.waitForFunction(()=>document.querySelector("audio[data-call-remote]")?.volume===0.35);
     await fits(); await shot(mode);
     await page.reload();
     await button("通話の便利機能").click();
-    assert.equal(await page.getByLabel("通話メモ").inputValue(),"通話のメモ");
+    assert.match(await page.getByLabel("通話メモ").inputValue(),/^通話のメモ/);
     await button("通話の便利機能を閉じる").click();
     await button("終了").waitFor();
     console.log("PASS "+mode+" controls, volume and local notes");
   }
+  await visit("mode=chat");
+  await button("トークメニュー").click();
+  await button("トークの便利機能").click();
+  await button("保存").click();
+  assert.match(await page.getByLabel("自分用の通話メモ").inputValue(),/^通話のメモ/);
+  await button("消去").click();
+  await button("消去する").click();
+  assert.equal(await page.getByLabel("自分用の通話メモ").inputValue(),"");
+  console.log("PASS reviewing and clearing a private note after a call");
   assert.deepEqual(errors,[]);
 } finally {await browser.close();}

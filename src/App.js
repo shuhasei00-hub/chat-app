@@ -22,6 +22,7 @@ import { requestScreen, startScreenAudio, stopScreenAudio } from "./line/screenA
 import AlarmWatcher from "./line/AlarmWatcher";
 import RingSync from "./line/RingSync";
 import ChatTools from "./line/ChatTools";
+import { MessageActions, useFavorites, useReadingPosition } from "./line/ChatActions";
 import CallTools from "./line/CallTools";
 import useChatDraft from "./line/useChatDraft";
 import ToolboxView from "./line/ToolboxView";
@@ -604,7 +605,7 @@ const handleGuestLogin = async () => {
     ] })
   ] }) }) });
 };
-const VideoCallView = ({ user, chatId, callData, onEndCall, isCaller: isCallerProp, isVideoEnabled = true, activeEffect, backgroundUrl, effects = [] }) => {
+const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCallerProp, isVideoEnabled = true, activeEffect, backgroundUrl, effects = [] }) => {
   const [remoteStream, setRemoteStream] = useState(null);
   const [hasRemoteVideoTrack, setHasRemoteVideoTrack] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -1185,7 +1186,7 @@ const toggleScreenShare = async () => {
     ] });
   }
   return /* @__PURE__ */ jsxs("div", { ref: mediaRootRef, className: "fixed inset-0 z-[1000] bg-black flex flex-col animate-in fade-in", style: { backgroundImage: backgroundUrl ? `url(${backgroundUrl})` : "none", backgroundSize: "cover" }, children: [
-      jsx(CallTools, { uid: user.uid, chatId, pcRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }),
+      jsx(CallTools, { uid: user.uid, chatId, room, pcRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }),
     /* @__PURE__ */ jsxs("div", { className: "call-media min-h-0 relative flex-1 flex items-center justify-center backdrop-blur-md bg-black/30", children: [
       /* @__PURE__ */ jsx("audio", { "data-call-remote": true, ref: remoteAudioRef, autoPlay: true, playsInline: true, className: "hidden" }),
       remoteStream && hasRemoteVideo ? /* @__PURE__ */ jsx("video", { "data-call-remote": true, ref: remoteVideoRef, autoPlay: true, playsInline: true, className: "w-full h-full object-cover" }) : /* @__PURE__ */ jsxs("div", { className: "text-white flex flex-col items-center gap-4", children: [
@@ -1214,7 +1215,7 @@ const toggleScreenShare = async () => {
   ] });
 };
 
-const GroupCallView = ({ user, chatId, callData, onEndCall, isVideoEnabled = true, activeEffect, backgroundUrl, effects = [] }) => {
+const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled = true, activeEffect, backgroundUrl, effects = [] }) => {
   const [participants, setParticipants] = useState([]);
   const [remoteStreams, setRemoteStreams] = useState({});
   const [isMuted, setIsMuted] = useState(false);
@@ -1589,7 +1590,7 @@ const GroupCallView = ({ user, chatId, callData, onEndCall, isVideoEnabled = tru
   }
 
   return /* @__PURE__ */ jsxs("div", { ref: mediaRootRef, className: "fixed inset-0 z-[1000] bg-black flex flex-col", children: [
-      jsx(CallTools, { uid: user.uid, chatId, pcsRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }),
+      jsx(CallTools, { uid: user.uid, chatId, room, pcsRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }),
       /* @__PURE__ */ jsx("audio", { "data-call-remote": true, ref: remoteAudioRef, autoPlay: true, playsInline: true }),
     /* @__PURE__ */ jsx("div", { className: "flex-1 relative overflow-hidden", style: { backgroundImage: backgroundUrl ? `url(${backgroundUrl})` : void 0, backgroundSize: "cover", backgroundPosition: "center" }, children: /* @__PURE__ */ jsx("div", { className: "w-full h-full p-2", style: { display: "grid", gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: "8px" }, children: tiles.map((t) => {
       const isLocal = t.isLocal;
@@ -2178,11 +2179,25 @@ const FriendProfileModal = ({ friend, onClose, onStartChat, onAddFriend, onTrans
     friend?.uid !== myUid && /* @__PURE__ */ jsx(BlockButton, { db, appId, myUid, friend, myProfile, showNotification, onClose })
   ] }) });
 };
-const MessageItem = React.memo(({ m, user, sender, isGroup, db: db2, appId: appId2, chatId, addFriendById, onEdit, onDelete, onPreview, onReply, onReaction, allUsers, onStickerClick, onShowProfile, onJoinCall }) => {
+const MessageItem = React.memo(({ m, user, sender, starred, onStar, notify, isGroup, db: db2, appId: appId2, chatId, addFriendById, onEdit, onDelete, onPreview, onReply, onReaction, allUsers, onStickerClick, onShowProfile, onJoinCall }) => {
   const isMe = m.senderId === user.uid;
   const [mediaSrc, setMediaSrc] = useState(null);
   const [loading, setLoading] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const menuRef = useRef(null);
+  useEffect(() => {
+    if (!showMenu) return;
+    const menu = menuRef.current;
+    menu?.scrollIntoView({ block: "nearest" });
+    const dismiss = e => { if (!menu?.parentElement?.contains(e.target)) setShowMenu(false); };
+    const escape = e => { if (e.key === "Escape") setShowMenu(false); };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [showMenu]);
   const [avatarError, setAvatarError] = useState(false);
   const [showTranslate, setShowTranslate] = useState(false);
   const isInvalidBlob = !isMe && m.content?.startsWith("blob:");
@@ -2388,6 +2403,7 @@ const MessageItem = React.memo(({ m, user, sender, isGroup, db: db2, appId: appI
     /* @__PURE__ */ jsxs("div", { className: `flex flex-col ${isMe ? "items-end" : "items-start"} max-w-[75%]`, children: [
       !isMe && (isGroup || sender?.isBot) && /* @__PURE__ */ jsx("div", { className: "text-[9px] text-gray-600 font-bold mb-1 ml-1 cursor-pointer hover:underline", onClick: () => onShowProfile && onShowProfile(sender), children: sender?.name }),
       /* @__PURE__ */ jsx("div", { className: "relative", children: /* @__PURE__ */ jsxs("div", { onClick: handleBubbleClick, className: `p-1.5 px-2.5 rounded-[18px] text-[11px] shadow-sm relative cursor-pointer ${m.type === "sticker" ? "bg-transparent shadow-none p-0" : isMe ? "bg-[#76ff03] text-black" : "bg-white text-black"} ${["image", "video", "call_invite"].includes(m.type) ? "p-0 bg-transparent shadow-none" : ""}`, children: [
+        starred && jsx(Star, { size: 13, fill: "#fbbf24", color: "#854d0e", "aria-label": "お気に入り登録済み", className: "absolute -top-1 -right-1 z-10" }),
         m.replyTo && m.type !== "sticker" && /* @__PURE__ */ jsxs("div", { className: `mb-2 p-2 rounded-lg border-l-4 text-xs opacity-70 ${isMe ? "bg-black/5 border-white/50" : "bg-gray-100 border-gray-300"}`, children: [
           /* @__PURE__ */ jsx("div", { className: "font-bold text-[10px] mb-0.5", children: m.replyTo.senderName }),
           /* @__PURE__ */ jsxs("div", { className: "truncate flex items-center gap-1", children: [
@@ -2461,7 +2477,7 @@ const MessageItem = React.memo(({ m, user, sender, isGroup, db: db2, appId: appI
           ] })
         ] }),
         /* @__PURE__ */ jsx("div", { className: `text-[6px] mt-1 ${m.type === "image" || m.type === "video" ? "mx-auto w-fit px-3 py-0.5 rounded-full bg-white/30 text-[#8ea0ad] font-bold" : "opacity-50 text-right"} ${m.type === "sticker" ? "text-gray-500 font-bold bg-white/50 px-1 rounded" : ""}`, children: formatDateTime(m.createdAt) }),
-        showMenu && /* @__PURE__ */ jsxs("div", { className: `absolute top-full ${isMe ? "right-0" : "left-0"} mt-1 z-[100] flex flex-col bg-white rounded-xl shadow-2xl border overflow-hidden min-w-[180px] animate-in slide-in-from-top-2 duration-200`, children: [
+        showMenu && /* @__PURE__ */ jsxs("div", { ref: menuRef, className: `chat-action-menu absolute top-full ${isMe ? "right-0" : "left-0"} mt-1 z-[100] flex flex-col bg-white rounded-xl shadow-2xl border overflow-hidden min-w-[180px] animate-in slide-in-from-top-2 duration-200`, children: [
           /* @__PURE__ */ jsx("div", { className: "flex justify-between items-center p-2 bg-gray-50 border-b gap-1 overflow-x-auto scrollbar-hide", children: REACTION_EMOJIS.map((emoji) => /* @__PURE__ */ jsx("button", { onClick: (e) => {
             e.stopPropagation();
             onReaction(m.id, emoji);
@@ -2475,6 +2491,7 @@ const MessageItem = React.memo(({ m, user, sender, isGroup, db: db2, appId: appI
             /* @__PURE__ */ jsx(Reply, { className: "w-4 h-4" }),
             "\u30EA\u30D7\u30E9\u30A4"
           ] }),
+          jsx(MessageActions, { message: m, starred, toggle: onStar, close: () => setShowMenu(false), notify }),
           (m.type === "image" || m.type === "video") && /* @__PURE__ */ jsxs("button", { onClick: (e) => {
             e.stopPropagation();
             onPreview(finalSrc, m.type);
@@ -4692,10 +4709,9 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
   const recordingIntervalRef = useRef(null);
   const [editingMsgId, setEditingMsgId] = useState(null);
   const [editingText, setEditingText] = useState("");
-  const scrollRef = useRef(null);
-  const isFirstLoad = useRef(true);
+  const favorites = useFavorites(user.uid, activeChatId, showNotification);
+  const { tail: scrollRef, onScroll: onChatScroll, jump: jumpToLatest } = useReadingPosition(messages, user.uid, profile?.blockedUsers);
   const [messageLimit, setMessageLimit] = useState(50);
-  const lastMessageIdRef = useRef(null);
   const [backgroundSrc, setBackgroundSrc] = useState(null);
   const [stickerMenuOpen, setStickerMenuOpen] = useState(false);
   const [myStickerPacks, setMyStickerPacks] = useState([]);
@@ -4773,7 +4789,6 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
     return () => unsub();
   }, [user.uid]);
   useEffect(() => {
-    isFirstLoad.current = true;
     if (activeChatId) closeChatNotifications(activeChatId);
   }, [activeChatId]);
   useEffect(() => {
@@ -4806,16 +4821,6 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
       });
     }
   }, [messages, activeChatId, user.uid]);
-  useEffect(() => {
-    if (messages.length > 0) {
-      const lastMsg = messages[messages.length - 1];
-      if (isFirstLoad.current || lastMsg?.id !== lastMessageIdRef.current) {
-        scrollRef.current?.scrollIntoView({ behavior: "auto" });
-        lastMessageIdRef.current = lastMsg?.id;
-      }
-      isFirstLoad.current = false;
-    }
-  }, [messages]);
   useEffect(() => {
     if (!chatData) return;
     const loadBackground = async () => {
@@ -5280,18 +5285,19 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
       ] }),
       /* @__PURE__ */ jsx("button", { onClick: () => setCardModalOpen(true), className: "bg-pink-500 text-white text-xs font-bold px-3 py-1.5 rounded-full shadow-sm", children: "\u30AB\u30FC\u30C9\u3092\u66F8\u304F" })
     ] }),
-    /* @__PURE__ */ jsxs("div", { className: `flex-1 overflow-y-auto px-3 py-2.5 space-y-3 scrollbar-hide ${backgroundSrc ? "bg-white/40 backdrop-blur-sm" : ""}`, children: [
+    /* @__PURE__ */ jsxs("div", { onScroll: onChatScroll, className: `flex-1 overflow-y-auto px-3 py-2.5 space-y-3 scrollbar-hide ${backgroundSrc ? "bg-white/40 backdrop-blur-sm" : ""}`, children: [
       messages.length >= messageLimit && /* @__PURE__ */ jsx("div", { className: "flex justify-center py-2", children: /* @__PURE__ */ jsxs("button", { onClick: () => setMessageLimit((prev) => prev + 50), className: "bg-white/50 backdrop-blur-md px-4 py-1 rounded-full text-xs font-bold text-gray-700 shadow-sm flex items-center gap-1 hover:bg-white/70", children: [
         /* @__PURE__ */ jsx(ArrowUpCircle, { className: "w-4 h-4" }),
         " \u4EE5\u524D\u306E\u30E1\u30C3\u30BB\u30FC\u30B8\u3092\u8AAD\u307F\u8FBC\u3080"
       ] }) }),
       messages.filter((m) => !(profile?.blockedUsers || []).includes(m.senderId)).map((m) => {
         const sender = allUsers.find((u) => u.uid === m.senderId) || (m.isBot ? { uid: m.senderId, name: m.senderName || "外部連携", avatar: m.senderAvatar || "", isBot: true } : void 0);
-        return jsx("div", { id: `chat-message-${m.id}`, children: jsx(MessageItem, { m, user, sender, isGroup, db: db2, appId: appId2, chatId: activeChatId, addFriendById, onEdit: handleEditMessage, onDelete: handleDeleteMessage, onPreview: handlePreviewMedia, onReply: setReplyTo, onReaction: handleReaction, allUsers, onStickerClick, onShowProfile: (u) => { if (!u?.isBot) setViewProfile(u); }, onJoinCall: handleJoinCall }) }, m.id);
+        return jsx("div", { id: `chat-message-${m.id}`, children: jsx(MessageItem, { m, user, sender, starred: favorites.ids.includes(m.id), onStar: favorites.toggle, notify: showNotification, isGroup, db: db2, appId: appId2, chatId: activeChatId, addFriendById, onEdit: handleEditMessage, onDelete: handleDeleteMessage, onPreview: handlePreviewMedia, onReply: setReplyTo, onReaction: handleReaction, allUsers, onStickerClick, onShowProfile: (u) => { if (!u?.isBot) setViewProfile(u); }, onJoinCall: handleJoinCall }) }, m.id);
       }),
       /* @__PURE__ */ jsx("div", { ref: scrollRef, className: "h-2 w-full" })
     ] }),
-    chatToolsOpen && jsx(ChatTools, { uid: user.uid, messages: messages.filter(m => !(profile?.blockedUsers || []).includes(m.senderId)), users: allUsers, title, text, onInsert: setText, onClose: () => setChatToolsOpen(false), canLoadMore: messages.length >= messageLimit, onLoadMore: () => setMessageLimit(n => n + 50), onJump: id => { requestAnimationFrame(() => { const el = document.getElementById(`chat-message-${id}`); el?.scrollIntoView({ block: "center", behavior: "smooth" }); el?.classList.add("chat-jump-highlight"); setTimeout(() => el?.classList.remove("chat-jump-highlight"), 2200); }); } }),
+    !groupSettingsOpen && !plusMenuOpen && !stickerMenuOpen && jumpToLatest,
+    chatToolsOpen && jsx(ChatTools, { uid: user.uid, chatId: activeChatId, favorites, messages: messages.filter(m => !(profile?.blockedUsers || []).includes(m.senderId)), users: allUsers, title, text, onInsert: setText, onClose: () => setChatToolsOpen(false), canLoadMore: messages.length >= messageLimit, onLoadMore: () => setMessageLimit(n => n + 50), onJump: id => { requestAnimationFrame(() => { const el = document.getElementById(`chat-message-${id}`); el?.scrollIntoView({ block: "center", behavior: "smooth" }); el?.classList.add("chat-jump-highlight"); setTimeout(() => el?.classList.remove("chat-jump-highlight"), 2200); }); } }),
     previewMedia && /* @__PURE__ */ jsxs("div", { className: "fixed inset-0 z-[100] bg-black flex flex-col items-center justify-center p-4", onClick: () => setPreviewMedia(null), children: [
       /* @__PURE__ */ jsx("button", { className: "absolute top-6 right-6 text-white p-2 rounded-full bg-white/20", children: /* @__PURE__ */ jsx(X, { className: "w-6 h-6" }) }),
       previewMedia.type === "video" ? /* @__PURE__ */ jsx("video", { src: previewMedia.src, controls: true, autoPlay: true, className: "max-w-full max-h-[85vh] rounded shadow-2xl", onClick: (e) => e.stopPropagation() }) : /* @__PURE__ */ jsx("img", { src: previewMedia.src, className: "max-w-full max-h-[85vh] object-contain rounded shadow-2xl", onClick: (e) => e.stopPropagation() })
@@ -5396,7 +5402,7 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
       ] }),
       /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-3", children: [
         /* @__PURE__ */ jsx("button", { onClick: () => setPlusMenuOpen(!plusMenuOpen), "aria-label": "トークメニュー", className: "p-1", children: /* @__PURE__ */ jsx(Plus, { className: "w-6 h-6 text-gray-400" }) }),
-        !isRecording ? /* @__PURE__ */ jsx("textarea", { rows: 1, className: "min-w-0 flex-1 bg-[#e6e6ea] rounded-2xl px-4 py-2 text-sm leading-5 resize-none max-h-28 focus:outline-none placeholder:text-[#9ca3af]", placeholder: "\u30E1\u30C3\u30BB\u30FC\u30B8\u3092\u5165\u529B", value: text, onChange: (e) => setText(e.target.value), onCompositionStart: () => { composingRef.current = true; }, onCompositionEnd: () => { composingRef.current = false; }, onKeyDown: (e) => { if (e.key === "Enter" && !e.shiftKey && !composingRef.current && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); sendMessage(text); } } }) : /* @__PURE__ */ jsx("div", { className: "flex-1 bg-red-50 rounded-full px-4 py-2 flex items-center justify-between animate-pulse", children: /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-2 text-red-500 font-bold text-[11px]", children: [
+        !isRecording ? /* @__PURE__ */ jsx("textarea", { rows: 1, className: "chat-composer-input min-w-0 flex-1 bg-[#e6e6ea] rounded-2xl px-4 py-2 text-sm leading-5 resize-none max-h-28 focus:outline-none placeholder:text-[#9ca3af]", placeholder: "\u30E1\u30C3\u30BB\u30FC\u30B8\u3092\u5165\u529B", value: text, onChange: (e) => setText(e.target.value), onCompositionStart: () => { composingRef.current = true; }, onCompositionEnd: () => { composingRef.current = false; }, onKeyDown: (e) => { if (e.key === "Enter" && !e.shiftKey && !composingRef.current && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); sendMessage(text); } } }) : /* @__PURE__ */ jsx("div", { className: "flex-1 bg-red-50 rounded-full px-4 py-2 flex items-center justify-between animate-pulse", children: /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-2 text-red-500 font-bold text-[11px]", children: [
           /* @__PURE__ */ jsx("div", { className: "w-2 h-2 rounded-full bg-red-500 animate-ping" }),
           "\u9332\u97F3\u4E2D... ",
           Math.floor(recordingTime / 60),
@@ -8420,6 +8426,7 @@ const leaveGroupCall = async (chatId, sessionId, { forceClear = false } = {}) =>
   {
     user,
     chatId: activeCall.chatId,
+    room: { user, profile, allUsers, chat: activeCallChat, db, appId },
     callData: syncedCallData || activeCall.callData,
     effects: userEffects,
     isVideoEnabled: activeCall.isVideo,
@@ -8432,6 +8439,7 @@ const leaveGroupCall = async (chatId, sessionId, { forceClear = false } = {}) =>
   {
     user,
     chatId: activeCall.chatId,
+    room: { user, profile, allUsers, chat: activeCallChat, db, appId },
     callData: syncedCallData || activeCall.callData,
     isCaller: activeCall.isCaller,
     effects: userEffects,

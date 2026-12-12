@@ -2,9 +2,9 @@
 // （マニフェストの share_target。Androidでアプリをインストールしている場合に利用可）
 import React, { useRef, useState } from "react";
 import { X, Bookmark, Loader2, Users } from "lucide-react";
-import { addDoc, increment, serverTimestamp, writeBatch, doc } from "firebase/firestore";
-import { dataCol, dataDoc } from "./common";
-import { pushNotify } from "./pushClient";
+import { addDoc, serverTimestamp } from "firebase/firestore";
+import { dataCol } from "./common";
+import { sendChatText } from "./sendChatText";
 
 import { shareText, MAX_SHARE_LENGTH, savePendingShare } from "./shareTarget";
 export { shareText } from "./shareTarget";
@@ -34,14 +34,7 @@ const ShareSheet = ({ share, user, chats, allUsers, db, appId, onClose, showNoti
     setBusy(chat.id);
     setError("");
     try {
-      const msgRef = doc(dataCol(db, appId, "chats", chat.id, "messages"));
-      const batch = writeBatch(db);
-      batch.set(msgRef, { senderId: user.uid, content: content.trim(), type: "text", createdAt: serverTimestamp(), readBy: [user.uid] });
-      const upd = { lastMessage: { content: content.trim(), senderId: user.uid, type: "text", createdAt: serverTimestamp(), readBy: [user.uid] }, updatedAt: serverTimestamp() };
-      (chat.participants || []).forEach((uid) => { if (uid !== user.uid) upd[`unreadCounts.${uid}`] = increment(1); });
-      batch.update(dataDoc(db, appId, "chats", chat.id), upd);
-      await batch.commit();
-      pushNotify(user, { kind: "message", chatId: chat.id });
+      await sendChatText({ db, appId, user, chat, text: content });
       showNotification?.("送信しました");
       onClose();
     } catch {

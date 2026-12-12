@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Settings, X } from "lucide-react";
-import { downloadText, formatDuration, readLocal, writeLocal } from "./productivity";
+import { callNoteKey, downloadText, formatDuration, readLocal, writeLocal } from "./productivity";
+import CallChat from "./CallChat";
 
 // Only reads connections; never renegotiates the existing call.
-export default function CallTools({ uid, chatId, pcRef, pcsRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }) {
+export default function CallTools({ uid, chatId, room, pcRef, pcsRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }) {
   const [open, setOpen] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [stats, setStats] = useState({ label: "接続待ち", rtt: null, connected: 0 });
@@ -14,8 +15,13 @@ export default function CallTools({ uid, chatId, pcRef, pcsRef, localStreamRef, 
   const [awakeActive, setAwakeActive] = useState(false);
   const [noise, setNoise] = useState(null);
   const [noiseBusy, setNoiseBusy] = useState(false);
-  const noteKey = `chat.call-note.v1:${uid}:${chatId}`;
+  const noteKey = callNoteKey(uid, chatId);
   const [note, setNote] = useState(() => readLocal(noteKey));
+  const noteField = useRef(null);
+  const updateNote = value => {
+    setNote(value);
+    if (!writeLocal(noteKey, value)) setNotice("メモを端末に保存できません。終了前にファイル保存してください。");
+  };
 
   useEffect(() => {
     let stopped = false;
@@ -100,7 +106,12 @@ export default function CallTools({ uid, chatId, pcRef, pcsRef, localStreamRef, 
     } catch { setNotice("この環境では小窓表示にできません"); }
   };
   return <>
-    <div className="call-tools-launch"><span>{formatDuration(seconds)} · {isMuted ? "マイクOFF" : stats.label}{isScreenSharing ? " · 画面共有中" : ""}</span><button aria-label="通話の便利機能" onClick={() => setOpen(true)}><Settings size={16} />便利機能</button></div>
+    <div className="call-tools-launch">
+      <span>{formatDuration(seconds)} · {isMuted ? "マイクOFF" : stats.label}{isScreenSharing ? " · 画面共有中" : ""}</span>
+      <button aria-label="通話の便利機能" onClick={() => setOpen(true)}><Settings size={16} />便利機能</button>
+      {room?.profile && room.chat?.id === chatId && room.chat.participants?.includes(uid) &&
+        <CallChat key={chatId} room={room} />}
+    </div>
     {open && <div className="call-tools-backdrop" onClick={() => setOpen(false)}><section role="dialog" aria-modal="true" aria-label="通話の便利機能" className="call-tools-panel" onClick={e => e.stopPropagation()}>
       <header><strong>通話の便利機能</strong><button aria-label="通話の便利機能を閉じる" onClick={() => setOpen(false)}><X size={22} /></button></header>
       <p className="call-tools-status">{stats.label} · 接続相手 {stats.connected} 人 · {formatDuration(seconds)}<br />往復遅延: {stats.rtt === null ? "測定待ち / 非対応" : `${stats.rtt} ms`}</p>
@@ -110,9 +121,15 @@ export default function CallTools({ uid, chatId, pcRef, pcsRef, localStreamRef, 
       <button disabled={noise === null || noiseBusy} onClick={toggleNoise}>マイクのノイズ抑制: {noise === null ? "非対応 / マイク待ち" : noise ? "ON" : "OFF"}</button>
       <button disabled={!navigator.wakeLock} onClick={() => setAwake(!awake)}>画面を点灯したままにする: {!navigator.wakeLock ? "非対応" : awakeActive ? "ON" : awake ? "待機中" : "OFF"}</button>
       <div className="call-tools-actions"><button disabled={!document.fullscreenEnabled} onClick={fullscreen}>全画面</button><button disabled={!document.pictureInPictureEnabled} onClick={pictureInPicture}>映像を小窓に</button></div>
-      <label>自分用の通話メモ<textarea aria-label="通話メモ" rows={4} maxLength={20000} value={note} onChange={e => { setNote(e.target.value); if (!writeLocal(noteKey, e.target.value)) setNotice("メモを端末に保存できません。終了前にファイル保存してください。"); }} placeholder="決まったこと・次にやること…" /></label>
-      <p className="call-tools-help">この端末に自動保存します。相手には送信しません。同じトークの次の通話でも開けます。</p>
-      <button disabled={!note.trim()} onClick={() => downloadText(note, "通話メモ.txt")}>メモをファイル保存</button>
+      <label>自分用の通話メモ<textarea ref={noteField} aria-label="通話メモ" rows={4} maxLength={20000} value={note} onChange={e => updateNote(e.target.value)} placeholder="決まったこと・次にやること…" /></label>
+      <p className="call-tools-help">この端末に自動保存します。相手には送信しません。通話後はトークの「＋ → 便利機能 → 保存」から開けます。</p>
+      <div className="call-tools-actions">
+        <button disabled={note.length > 19960} onClick={() => {
+          updateNote(note + (note ? "\n" : "") + "[" + formatDuration(seconds) + "] ");
+          requestAnimationFrame(() => { const el = noteField.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); el.scrollTop = el.scrollHeight; } });
+        }}>経過時間を挿入</button>
+        <button disabled={!note.trim()} onClick={() => downloadText(note, "通話メモ.txt")}>メモをファイル保存</button>
+      </div>
     </section></div>}
   </>;
 }

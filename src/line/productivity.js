@@ -5,6 +5,12 @@ export function writeLocal(key, value) {
   try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); return true; } catch { return false; }
 }
 export const draftKey = (uid, chatId) => `chat.draft.v1:${uid}:${chatId}`;
+export const callNoteKey = (uid, chatId) => `chat.call-note.v1:${uid}:${chatId}`;
+export const messageDate = m => m.createdAt?.toDate?.() || (typeof m.createdAt === "number" ? new Date(m.createdAt) : null);
+export function senderName(m, users, uid) {
+  if (m.senderId === uid) return "自分";
+  return users.find(u => u.uid === m.senderId)?.name || m.senderName || "ユーザー";
+}
 export function messageText(m) {
   if (m.type === "text") return typeof m.content === "string" ? m.content : "";
   return `[${({ image: "写真", video: "動画", audio: "音声", file: "ファイル", sticker: "スタンプ", poll: "投票", location: "位置情報", call: "通話" })[m.type] || m.type || "メッセージ"}]${m.fileName ? ` ${m.fileName}` : ""}`;
