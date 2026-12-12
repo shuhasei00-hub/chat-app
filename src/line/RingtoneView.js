@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Play, Square, Trash2, Upload, Check, Music, Loader2, Scissors, Moon } from "lucide-react";
 import { PageHeader } from "./common";
 import { playPreview, stopPreview, previewVibrate } from "./ring";
-import { syncState, syncNow } from "./ringSync";
+import { syncState, syncNow } from "./ringSyncStore";
 import {
   MAX_SEC, MAX_TONES, PRESETS_IN, PRESETS_OUT, VIBRATE_PATTERNS,
   getRingSettings, setRingSettings, listTones, saveTone, deleteTone,

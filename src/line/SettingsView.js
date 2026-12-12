@@ -5,8 +5,9 @@ import { arrayRemove, updateDoc } from "firebase/firestore";
 import { PageHeader, dataDoc } from "./common";
 import { getPrefs, setPrefs, requestPermission, showNotice, enablePeriodicNews, registerSW } from "./notify";
 import { getPushStatus, pushSupported, sendTestPush, syncPush, syncPushPrefs } from "./pushClient";
+import ShareSettings from "./ShareSettings";
 
-const APP_VERSION = "2.3.2";
+const APP_VERSION = "2.4.0";
 
 const Section = ({ title, children }) => (
   <div className="mt-4">
@@ -117,6 +118,7 @@ const SettingsView = ({ user, profile, allUsers, chats, setView, mutedChats, tog
           <Row icon={Copy} label="IDをコピー" value={profile?.id} onClick={() => navigator.clipboard?.writeText(profile?.id || "").then(() => showNotification?.("IDをコピーしました"))} />
         </Section>
 
+        <Section title="共有・アプリのインストール"><ShareSettings /></Section>
         <Section title="通知">
           {status && (() => {
             const needHome = status.ios && !status.standalone;

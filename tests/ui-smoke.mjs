@@ -1,0 +1,206 @@
+// Browser smoke test. Firebase writes are captured in memory and network access is blocked.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { build } from "esbuild";
+import { chromium } from "@playwright/test";
+import postcss from "postcss";
+import tailwind from "tailwindcss";
+
+const fixture = `
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { ChatRoomView, VideoCallView, GroupCallView } from './src/App';
+import { LaunchNotifier } from './src/line/notify';
+import { captureIncomingShare } from './src/line/shareTarget';
+import ShareSettings from './src/line/ShareSettings';
+captureIncomingShare();
+localStorage.setItem('notifyBannerDismissed', '1');
+window.writes = [];
+const user = { uid: 'me' };
+const allUsers = [{uid:'me',name:'自分'}, { uid:'friend', name:'田中' }];
+const chats = [{id:'chat',participants:['friend','me']}, {id:'group',isGroup:true,name:'テストグループ',participants:['me','friend']}, {id:'hidden',isGroup:true,name:'非表示',participants:['me']}];
+const props = { user, allUsers, chats, profile:{uid:'me',name:'自分'}, activeChatId:'chat', hiddenChats:['hidden'], mutedChats:[], db:{}, appId:'test', showNotification:()=>{} };
+const mode = new URLSearchParams(location.search).get('mode');
+const Call = mode === 'group' ? GroupCallView : VideoCallView;
+const root = createRoot(document.getElementById('root'));
+function render() {
+  root.render(mode === 'call' || mode === 'group' ?
+    <Call user={user} chatId="chat" callData={{sessionId:'demo',callerId:'me'}} onEndCall={()=>{}} /> :
+    <div className="relative flex flex-col h-screen max-w-[430px] mx-auto">
+      {mode === 'chat' ? <ChatRoomView {...props} /> : <ShareSettings />}
+      <LaunchNotifier {...props}/>
+    </div>);
+}
+render();
+window.refreshFixture = render;
+`;
+const mock = `
+const snapshot = path => ({
+  docs: path.endsWith('/messages') ? [
+    { id:'first',data:()=>({type:'text',senderId:'me',content:'集合は午後です',readBy:['me']}) },
+    { id:'second',data:()=>({type:'text',senderId:'me',content:'https://youtu.be/abc',readBy:['me']}) }
+  ] : [], data:()=>({}), exists:()=>false, docChanges:()=>[], forEach:()=>{}
+});
+const path = (...args) => args.join('/');
+const pass = x=>x;
+module.exports = new Proxy({
+  initializeApp:()=>({}), getAuth:()=>({}), getFirestore:()=>({}),
+  collection:path, doc:path, query:pass, increment:pass, serverTimestamp:Date.now,
+  where:pass, orderBy:pass, limitToLast:pass, arrayUnion:pass, onSnapshot:(ref,cb)=>{cb(snapshot(ref));return ()=>{}},
+  getDocs:async ref=>snapshot(ref), getDoc:async ref=>snapshot(ref), updateDoc:async()=>{},
+  setDoc:async (ref,msg)=>window.writes.push(msg), addDoc:async(ref,msg)=>window.writes.push(msg),
+  writeBatch:()=>{let msg,update;return {set:(ref,data)=>{msg=data},update:(ref,data)=>{update=data},commit:async()=>{
+    if(window.failNext){window.failNext=false;throw Error('offline')}
+    window.writes.push({msg,update});
+  }}}
+}, {get:(o,k)=>o[k] || pass});
+`;
+const bundle = await build({
+  stdin:{ contents:fixture, resolveDir:process.cwd(), loader:"jsx" },
+  define:{ "process.env.NODE_ENV":'"production"', "process.env.PUBLIC_URL":'""' },
+  loader:{".js":"jsx"}, bundle:true, write:false,
+  plugins:[{name:"local-fixtures",setup(api){
+    api.onResolve({filter:/^firebase\//},args=>({path:args.path,namespace:"mock"}));
+    api.onLoad({filter:/.*/,namespace:"mock"},()=>({contents:mock}));
+    api.onLoad({filter:/[\\/]src[\\/]App\.js$/},args=>({loader:"jsx",contents:readFileSync(args.path,"utf8")+"\nexport {ChatRoomView, VideoCallView, GroupCallView};"}));
+  }}]
+});
+const styles = await postcss([tailwind({content:["./src/**/*.js"]})]).process(readFileSync("src/styles.css","utf8"), {from:undefined});
+const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || "chrome", args:["--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream"]});
+try {
+  const page = await browser.newPage({viewport:{width:360,height:740}, serviceWorkers:"block"});
+  // Keep ICE local and answer the real offer with a second peer on this machine.
+  await page.addInitScript(() => {
+    const Peer = window.RTCPeerConnection;
+    const gathered = async pc => {
+      if(pc.iceGatheringState === "complete") return;
+      await new Promise(resolve => pc.addEventListener("icegatheringstatechange", () => {
+        if(pc.iceGatheringState === "complete") resolve();
+      }));
+    };
+    window.RTCPeerConnection = class LocalPeer extends Peer {
+      constructor() { super({iceServers:[]}); window.localPeer = this; }
+      async setLocalDescription(desc) {
+        await super.setLocalDescription(desc);
+        if(desc.type !== "offer") return;
+        const other = new Peer({iceServers:[]});
+        window.answeringPeer = other;
+        await gathered(this);
+        await other.setRemoteDescription(this.localDescription);
+        const stream = new MediaStream(this.getSenders().map(sender=>sender.track).filter(Boolean));
+        stream.getTracks().forEach(t=>other.addTrack(t, stream));
+        await other.setLocalDescription(await other.createAnswer());
+        await gathered(other);
+        await this.setRemoteDescription(other.localDescription);
+      }
+    };
+  });
+  page.setDefaultTimeout(5000);
+  const errors=[];
+  page.on("pageerror", e=>{errors.push(e.message); console.error(e.message)});
+  await page.route("**/*", route=>{
+    const url=new URL(route.request().url());
+    if(url.hostname !== "localhost") return route.abort();
+    if(url.pathname === "/app.js") return route.fulfill({contentType:"application/javascript",body:bundle.outputFiles[0].text});
+    return route.fulfill({contentType:"text/html; charset=utf-8",body:'<!doctype html><meta name="viewport" content="width=device-width"><style>'+styles.css+'</style><div id="root"></div><script src="/app.js"></script>'});
+  });
+  const visit = q=>page.goto("http://localhost/?"+q);
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const fits = async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
+  const shot = async name=>{ if(process.env.SCREENSHOT_DIR) await page.screenshot({path:process.env.SCREENSHOT_DIR+"/"+name+".png"}); };
+  await visit("share_title=動画&share_text=https%3A%2F%2Fyoutu.be%2Fabc&share_url=https%3A%2F%2Fyoutu.be%2Fabc");
+  const content=page.getByLabel("共有内容を編集");
+  assert.equal(await content.inputValue(),"動画\nhttps://youtu.be/abc");
+  assert(!page.url().includes("share_text"));
+  await content.fill("見てね！ https://youtu.be/abc");
+  await page.reload();
+  assert.equal(await content.inputValue(),"見てね！ https://youtu.be/abc");
+  assert.equal(await button("非表示").count(),0);
+  await page.getByLabel("共有先を検索").fill("田中");
+  await button("田中").click();
+  assert.equal(await page.evaluate(()=>writes.length),0);
+  await fits(); await shot("share");
+  await page.evaluate(()=>window.failNext=true);
+  await button("田中 に送信").click();
+  await page.getByRole("alert").waitFor();
+  await button("田中 に送信").click();
+  await content.waitFor({state:"detached"});
+  const writes=await page.evaluate(()=>window.writes);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].msg.content,"見てね！ https://youtu.be/abc");
+  assert.equal(writes[0].update["unreadCounts.friend"],1);
+  await page.reload();
+  await page.getByLabel("共有するリンクや文章").fill("https://example.org/");
+  await button("共有先を選ぶ").click();
+  await button("Keepに保存").click();
+  await content.waitFor({state:"detached"});
+  assert.equal(await page.evaluate(()=>writes[0].type),"link");
+  console.log("PASS share launch, reload, search, confirmation, retry, manual fallback, Keep");
+  await visit("mode=chat");
+  const input=page.getByPlaceholder("メッセージを入力");
+  await input.fill("下書き");
+  await page.reload();
+  assert.equal(await input.inputValue(),"下書き");
+  await input.dispatchEvent("compositionstart");
+  await input.press("Enter");
+  await input.dispatchEvent("compositionend");
+  assert.equal(await page.evaluate(()=>writes.length),0);
+  await button("トークメニュー").click();
+  await button("トークの便利機能").click();
+  await page.getByLabel("メッセージを検索").fill("集合");
+  await fits(); await shot("chat");
+  await page.getByRole("button",{name:/集合は午後/}).click();
+  await page.locator("#chat-message-first.chat-jump-highlight").waitFor();
+  await button("トークメニュー").click();
+  await button("トークの便利機能").click();
+  await button("リンク").click();
+  assert.equal(await page.getByRole("dialog").getByRole("link").getAttribute("href"),"https://youtu.be/abc");
+  await button("定型文").click();
+  await button("了解しました。").click();
+  assert.match(await input.inputValue(),/了解しました/);
+  await input.press("Shift+Enter");
+  assert.equal(await page.evaluate(()=>writes.length),0);
+  await input.press("Enter");
+  await page.waitForFunction(()=>writes.length===1);
+  assert.equal(await input.inputValue(),"");
+  console.log("PASS chat menu, drafts, IME, search and jump, links, templates and send");
+  for(const mode of ["call","group"]){
+    await visit("mode="+mode);
+    if(mode === "call") {
+      await page.waitForFunction(()=>window.localPeer?.connectionState==="connected",null,{timeout:15000});
+      await page.evaluate(()=>window.refreshFixture());
+      await page.waitForFunction(()=>document.querySelector("video[data-call-remote]")?.videoWidth>0);
+      for (const width of [320,360,430,1024]) {
+        await page.setViewportSize({width,height:740});
+        await button("画面共有").click({trial:true});
+        await button("カメラ切替").click({trial:true});
+        await button("通話の便利機能").click({trial:true});
+        await fits();
+      }
+      await page.setViewportSize({width:360,height:740});
+      await shot("connected");
+    }
+    await button("通話の便利機能").click();
+    if(mode === "call") {
+      await page.getByText(/接続相手 1 人/).waitFor();
+      await page.getByText(/往復遅延: [0-9]+ ms/).waitFor();
+      const noise=page.getByRole("button",{name:/マイクのノイズ抑制/});
+      if(await noise.isEnabled()){
+        await noise.click();
+        await page.getByRole("status").waitFor();
+      }
+      console.log("PASS local two-peer WebRTC, video playback, stats and parent rerender");
+    }
+    await page.getByLabel("通話メモ").fill("通話のメモ");
+    await page.getByLabel("相手の音量").fill("35");
+    await page.waitForFunction(()=>document.querySelector("audio[data-call-remote]")?.volume===0.35);
+    await fits(); await shot(mode);
+    await page.reload();
+    await button("通話の便利機能").click();
+    assert.equal(await page.getByLabel("通話メモ").inputValue(),"通話のメモ");
+    await button("通話の便利機能を閉じる").click();
+    await button("終了").waitFor();
+    console.log("PASS "+mode+" controls, volume and local notes");
+  }
+  assert.deepEqual(errors,[]);
+} finally {await browser.close();}

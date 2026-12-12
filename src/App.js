@@ -21,6 +21,9 @@ import RingtoneView from "./line/RingtoneView";
 import { requestScreen, startScreenAudio, stopScreenAudio } from "./line/screenAudio";
 import AlarmWatcher from "./line/AlarmWatcher";
 import RingSync from "./line/RingSync";
+import ChatTools from "./line/ChatTools";
+import CallTools from "./line/CallTools";
+import useChatDraft from "./line/useChatDraft";
 import ToolboxView from "./line/ToolboxView";
 import { LinkPreview, TranslateBox } from "./line/MessageExtras";
 import { pushNotify, syncPushPrefs, unsubscribePush, closeCallNotification, closeChatNotifications } from "./line/pushClient";
@@ -618,6 +621,7 @@ const VideoCallView = ({ user, chatId, callData, onEndCall, isCaller: isCallerPr
   const remoteAudioRef = useRef(null);
   const pcRef = useRef(null);
   const localStreamRef = useRef(null);
+  const mediaRootRef = useRef(null);
   const remoteStreamRef = useRef(new MediaStream());
   const unsubscribersRef = useRef([]);
   const pendingCandidatesRef = useRef([]);
@@ -665,17 +669,19 @@ const VideoCallView = ({ user, chatId, callData, onEndCall, isCaller: isCallerPr
         return "none";
     }
   };
+  const endCallRef = useRef(onEndCall);
+  endCallRef.current = onEndCall;
   const safeEndCall = useCallback(
     (delay = 0) => {
       if (delay <= 0) {
-        onEndCall?.();
+        endCallRef.current?.();
         return;
       }
       setTimeout(() => {
-        if (isMountedRef.current) onEndCall?.();
+        if (isMountedRef.current) endCallRef.current?.();
       }, delay);
     },
-    [onEndCall]
+    []
   );
   const cleanup = useCallback(() => {
     unsubscribersRef.current.forEach((u) => {
@@ -754,7 +760,6 @@ const VideoCallView = ({ user, chatId, callData, onEndCall, isCaller: isCallerPr
     const hasVideoTrack = hasRemoteVideoTrackRef.current || !!videoEl?.srcObject?.getVideoTracks?.().some((track) => track.readyState === "live");
     if (audioEl) {
       audioEl.muted = false;
-      audioEl.volume = 1;
       if (hasVideoTrack) {
         audioEl.pause();
       } else {
@@ -767,7 +772,6 @@ const VideoCallView = ({ user, chatId, callData, onEndCall, isCaller: isCallerPr
     }
     if (videoEl) {
       videoEl.muted = false;
-      videoEl.volume = 1;
       try {
         await videoEl.play();
       } catch {
@@ -841,7 +845,6 @@ const VideoCallView = ({ user, chatId, callData, onEndCall, isCaller: isCallerPr
         if (remoteAudioRef.current) {
           remoteAudioRef.current.srcObject = stream;
           remoteAudioRef.current.muted = false;
-          remoteAudioRef.current.volume = 1;
           remoteAudioRef.current.play?.().catch(() => {});
         }
         if (remoteVideoRef.current) {
@@ -1126,8 +1129,9 @@ const switchCamera = async () => {
   }
 };
 
-const stopScreenShare = useCallback(async () => {
-  if (!isScreenSharing) return;
+const stopScreenShare = async () => {
+  if (!screenStreamRef.current) return;
+  const restoreVideo = screenStreamRef.current.getVideoTracks()[0]?.enabled !== false;
   try {
     const s = screenStreamRef.current;
     screenStreamRef.current = null;
@@ -1136,27 +1140,29 @@ const stopScreenShare = useCallback(async () => {
       await stopScreenAudio(s);
       try { s.getTracks().forEach((t) => t.stop()); } catch { }
     }
-    if (!isVideoEnabled) return;
+    if (!isVideoEnabled || !localStreamRef.current) return;
     const deviceId = activeVideoDeviceIdRef.current;
     const camStream = await navigator.mediaDevices.getUserMedia({
       video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 640, max: 1280 }, height: { ideal: 360, max: 720 }, frameRate: { ideal: 24, max: 30 } } : { facingMode: "user", width: { ideal: 640, max: 1280 }, height: { ideal: 360, max: 720 }, frameRate: { ideal: 24, max: 30 } },
       audio: false
     });
     const camTrack = camStream.getVideoTracks()[0];
-    if (camTrack) await replaceVideoTrack(camTrack);
+    if (!localStreamRef.current) { camTrack?.stop(); return; }
+    if (camTrack) { camTrack.enabled = restoreVideo; await replaceVideoTrack(camTrack); }
   } catch (e) {
     console.warn("stopScreenShare failed:", e);
   }
-}, [isScreenSharing, isVideoEnabled]);
+};
 
 const toggleScreenShare = async () => {
-  if (!isVideoEnabled || isVideoOff) return;
+  if (!isVideoEnabled || (isVideoOff && !isScreenSharing)) return;
   if (isScreenSharing) {
     await stopScreenShare();
     return;
   }
   try {
     const displayStream = await requestScreen();
+    if (!localStreamRef.current) { displayStream.getTracks().forEach(t => t.stop()); return; }
     const track = displayStream.getVideoTracks()[0];
     if (!track) return;
     screenStreamRef.current = displayStream;
@@ -1178,11 +1184,11 @@ const toggleScreenShare = async () => {
       /* @__PURE__ */ jsx("p", { className: "text-sm text-gray-400", children: "\u901A\u8A71\u3092\u7D42\u4E86\u3057\u307E\u3059..." })
     ] });
   }
-  return /* @__PURE__ */ jsxs("div", { className: "fixed inset-0 z-[1000] bg-black flex flex-col animate-in fade-in", style: { backgroundImage: backgroundUrl ? `url(${backgroundUrl})` : "none", backgroundSize: "cover" }, children: [
-      /* @__PURE__ */ jsx("audio", { ref: remoteAudioRef, autoPlay: true, playsInline: true }),
-    /* @__PURE__ */ jsxs("div", { className: "relative flex-1 flex items-center justify-center backdrop-blur-md bg-black/30", children: [
-      /* @__PURE__ */ jsx("audio", { ref: remoteAudioRef, autoPlay: true, playsInline: true, className: "hidden" }),
-      remoteStream && hasRemoteVideo ? /* @__PURE__ */ jsx("video", { ref: remoteVideoRef, autoPlay: true, playsInline: true, className: "w-full h-full object-cover" }) : /* @__PURE__ */ jsxs("div", { className: "text-white flex flex-col items-center gap-4", children: [
+  return /* @__PURE__ */ jsxs("div", { ref: mediaRootRef, className: "fixed inset-0 z-[1000] bg-black flex flex-col animate-in fade-in", style: { backgroundImage: backgroundUrl ? `url(${backgroundUrl})` : "none", backgroundSize: "cover" }, children: [
+      jsx(CallTools, { uid: user.uid, chatId, pcRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }),
+    /* @__PURE__ */ jsxs("div", { className: "call-media min-h-0 relative flex-1 flex items-center justify-center backdrop-blur-md bg-black/30", children: [
+      /* @__PURE__ */ jsx("audio", { "data-call-remote": true, ref: remoteAudioRef, autoPlay: true, playsInline: true, className: "hidden" }),
+      remoteStream && hasRemoteVideo ? /* @__PURE__ */ jsx("video", { "data-call-remote": true, ref: remoteVideoRef, autoPlay: true, playsInline: true, className: "w-full h-full object-cover" }) : /* @__PURE__ */ jsxs("div", { className: "text-white flex flex-col items-center gap-4", children: [
         /* @__PURE__ */ jsx("div", { className: "w-20 h-20 rounded-full bg-gray-700 flex items-center justify-center animate-pulse", children: /* @__PURE__ */ jsx(User, { className: "w-10 h-10" }) }),
         /* @__PURE__ */ jsx("p", { className: "font-bold text-lg drop-shadow-md", children: remoteStream ? isVideoEnabled ? "\u30D3\u30C7\u30AA\u3092\u53D7\u4FE1\u4E2D..." : "\u97F3\u58F0\u901A\u8A71\u4E2D..." : "\u63A5\u7D9A\u4E2D..." })
       ] }),
@@ -1190,8 +1196,8 @@ const toggleScreenShare = async () => {
         /* @__PURE__ */ jsx(Volume2, { className: "w-4 h-4 inline mr-1" }),
         "\u97F3\u58F0\u3092\u518D\u751F"
             ] }),
-      /* @__PURE__ */ jsx("button", { onClick: switchCamera, disabled: !isVideoEnabled || isVideoOff || isScreenSharing, className: `w-16 h-16 rounded-full ${!isVideoEnabled || isVideoOff || isScreenSharing ? "bg-gray-700/50 text-white/50" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: /* @__PURE__ */ jsx(RefreshCcw, { className: "w-6 h-6" }) }),
-      /* @__PURE__ */ jsx("button", { onClick: toggleScreenShare, disabled: !isVideoEnabled || isVideoOff, className: `w-16 h-16 rounded-full ${!isVideoEnabled || isVideoOff ? "bg-gray-700/50 text-white/50" : isScreenSharing ? "bg-green-500 text-white hover:bg-green-600" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isScreenSharing ? /* @__PURE__ */ jsx(ScreenShareOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(ScreenShare, { className: "w-6 h-6" }) }),
+      /* @__PURE__ */ isVideoEnabled && jsx("button", { "aria-label": "\u30ab\u30e1\u30e9\u5207\u66ff", "data-call-camera": true, onClick: switchCamera, disabled: !isVideoEnabled || isVideoOff || isScreenSharing, className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!isVideoEnabled || isVideoOff || isScreenSharing ? "bg-gray-700/50 text-white/50" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: /* @__PURE__ */ jsx(RefreshCcw, { className: "w-6 h-6" }) }),
+      /* @__PURE__ */ isVideoEnabled && jsx("button", { "aria-label": "\u753b\u9762\u5171\u6709", "data-call-screen": true, onClick: toggleScreenShare, disabled: !isVideoEnabled || (isVideoOff && !isScreenSharing), className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!isVideoEnabled || isVideoOff ? "bg-gray-700/50 text-white/50" : isScreenSharing ? "bg-green-500 text-white hover:bg-green-600" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isScreenSharing ? /* @__PURE__ */ jsx(ScreenShareOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(ScreenShare, { className: "w-6 h-6" }) }),
       isVideoEnabled && /* @__PURE__ */ jsxs("div", { className: "absolute top-4 right-4 w-32 h-48 bg-black rounded-xl overflow-hidden border-2 border-white shadow-lg transition-all", children: [
         /* @__PURE__ */ jsx("video", { ref: localVideoRef, autoPlay: true, playsInline: true, muted: true, className: "w-full h-full object-cover transform scale-x-[-1]", style: { filter: getFilterStyle(activeEffect) } }),
         activeEffect && activeEffect !== "Normal" && /* @__PURE__ */ jsx("div", { className: "absolute bottom-1 left-1 bg-black/50 text-white text-[8px] px-1 rounded", children: activeEffect })
@@ -1219,6 +1225,7 @@ const GroupCallView = ({ user, chatId, callData, onEndCall, isVideoEnabled = tru
   const localVideoRef = useRef(null);
   const pcsRef = useRef(new Map());
   const localStreamRef = useRef(null);
+  const mediaRootRef = useRef(null);
   const screenStreamRef = useRef(null);
   const videoDevicesRef = useRef([]);
   const activeVideoDeviceIdRef = useRef(null);
@@ -1372,7 +1379,6 @@ const GroupCallView = ({ user, chatId, callData, onEndCall, isVideoEnabled = tru
           if (mixed.getAudioTracks().length > 0) {
             remoteAudioRef.current.srcObject = mixed;
             remoteAudioRef.current.muted = false;
-            remoteAudioRef.current.volume = 1;
             remoteAudioRef.current.play?.().catch(() => {});
           }
         }
@@ -1511,8 +1517,9 @@ const GroupCallView = ({ user, chatId, callData, onEndCall, isVideoEnabled = tru
     }
   };
 
-  const stopScreenShare = useCallback(async () => {
-    if (!isScreenSharing) return;
+  const stopScreenShare = async () => {
+    if (!screenStreamRef.current) return;
+    const restoreVideo = screenStreamRef.current.getVideoTracks()[0]?.enabled !== false;
     try {
       const s = screenStreamRef.current;
       screenStreamRef.current = null;
@@ -1521,27 +1528,29 @@ const GroupCallView = ({ user, chatId, callData, onEndCall, isVideoEnabled = tru
         await stopScreenAudio(s);
         try { s.getTracks().forEach((t) => t.stop()); } catch { }
       }
-      if (!isVideoEnabled) return;
+      if (!isVideoEnabled || !localStreamRef.current) return;
       const deviceId = activeVideoDeviceIdRef.current;
       const camStream = await navigator.mediaDevices.getUserMedia({
         video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 640, max: 1280 }, height: { ideal: 360, max: 720 }, frameRate: { ideal: 24, max: 30 } } : { facingMode: "user", width: { ideal: 640, max: 1280 }, height: { ideal: 360, max: 720 }, frameRate: { ideal: 24, max: 30 } },
         audio: false
       });
       const camTrack = camStream.getVideoTracks()[0];
-      if (camTrack) await replaceOutgoingVideoTrackAll(camTrack);
+      if (!localStreamRef.current) { camTrack?.stop(); return; }
+      if (camTrack) { camTrack.enabled = restoreVideo; await replaceOutgoingVideoTrackAll(camTrack); }
     } catch (e) {
       console.warn("stopScreenShare failed:", e);
     }
-  }, [isScreenSharing, isVideoEnabled]);
+  };
 
   const toggleScreenShare = async () => {
-    if (!isVideoEnabled || isVideoOff) return;
+    if (!isVideoEnabled || (isVideoOff && !isScreenSharing)) return;
     if (isScreenSharing) {
       await stopScreenShare();
       return;
     }
     try {
       const displayStream = await requestScreen();
+      if (!localStreamRef.current) { displayStream.getTracks().forEach(t => t.stop()); return; }
       const track = displayStream.getVideoTracks()[0];
       if (!track) return;
       screenStreamRef.current = displayStream;
@@ -1579,13 +1588,14 @@ const GroupCallView = ({ user, chatId, callData, onEndCall, isVideoEnabled = tru
     ] });
   }
 
-  return /* @__PURE__ */ jsxs("div", { className: "fixed inset-0 z-[1000] bg-black flex flex-col", children: [
-      /* @__PURE__ */ jsx("audio", { ref: remoteAudioRef, autoPlay: true, playsInline: true }),
+  return /* @__PURE__ */ jsxs("div", { ref: mediaRootRef, className: "fixed inset-0 z-[1000] bg-black flex flex-col", children: [
+      jsx(CallTools, { uid: user.uid, chatId, pcsRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }),
+      /* @__PURE__ */ jsx("audio", { "data-call-remote": true, ref: remoteAudioRef, autoPlay: true, playsInline: true }),
     /* @__PURE__ */ jsx("div", { className: "flex-1 relative overflow-hidden", style: { backgroundImage: backgroundUrl ? `url(${backgroundUrl})` : void 0, backgroundSize: "cover", backgroundPosition: "center" }, children: /* @__PURE__ */ jsx("div", { className: "w-full h-full p-2", style: { display: "grid", gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: "8px" }, children: tiles.map((t) => {
       const isLocal = t.isLocal;
       const filter = isLocal ? getFilterStyle(activeEffect) : "none";
       return /* @__PURE__ */ jsxs("div", { className: "relative bg-black rounded-xl overflow-hidden border border-white/10", children: [
-        /* @__PURE__ */ jsx("video", { ref: (el) => {
+        /* @__PURE__ */ jsx("video", { "data-call-remote": isLocal ? undefined : true, ref: (el) => {
           if (!el) return;
           if (t.stream && el.srcObject !== t.stream) el.srcObject = t.stream;
           el.muted = isLocal;
@@ -1596,15 +1606,15 @@ const GroupCallView = ({ user, chatId, callData, onEndCall, isVideoEnabled = tru
         /* @__PURE__ */ jsx("div", { className: "absolute bottom-1 left-1 bg-black/40 text-white text-[10px] px-2 py-0.5 rounded-full", children: isLocal ? "You" : (participants.find((p) => p.uid === t.uid)?.name || t.uid.slice(0, 6)) })
       ] }, t.uid);
     }) }) }),
-    /* @__PURE__ */ jsxs("div", { className: "relative z-[1003] h-24 bg-black/80 flex items-center justify-center gap-6 pb-6 backdrop-blur-lg", children: [
-      /* @__PURE__ */ jsx("button", { onClick: toggleMute, className: `w-16 h-16 rounded-full ${isMuted ? "bg-red-600 text-white" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isMuted ? /* @__PURE__ */ jsx(MicOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Mic, { className: "w-6 h-6" }) }),
-      /* @__PURE__ */ jsx("button", { onClick: switchCamera, disabled: !isVideoEnabled || isVideoOff || isScreenSharing, className: `w-16 h-16 rounded-full ${!isVideoEnabled || isVideoOff || isScreenSharing ? "bg-gray-700/50 text-white/50" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: /* @__PURE__ */ jsx(RefreshCcw, { className: "w-6 h-6" }) }),
-      /* @__PURE__ */ jsx("button", { onClick: toggleScreenShare, disabled: !isVideoEnabled || isVideoOff, className: `w-16 h-16 rounded-full ${!isVideoEnabled || isVideoOff ? "bg-gray-700/50 text-white/50" : isScreenSharing ? "bg-green-500 text-white hover:bg-green-600" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isScreenSharing ? /* @__PURE__ */ jsx(ScreenShareOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(ScreenShare, { className: "w-6 h-6" }) }),
-      /* @__PURE__ */ jsxs("button", { onClick: onEndCall, className: "w-20 h-20 bg-red-600 rounded-full text-white shadow-lg hover:bg-red-700 transform hover:scale-110 transition-all flex flex-col items-center justify-center gap-1", children: [
+    /* @__PURE__ */ jsxs("div", { className: "relative z-[1003] h-24 bg-black/80 flex items-center justify-center gap-2 sm:gap-6 pb-6 backdrop-blur-lg", children: [
+      /* @__PURE__ */ jsx("button", { onClick: toggleMute, className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${isMuted ? "bg-red-600 text-white" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isMuted ? /* @__PURE__ */ jsx(MicOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Mic, { className: "w-6 h-6" }) }),
+      /* @__PURE__ */ jsx("button", { onClick: switchCamera, disabled: !isVideoEnabled || isVideoOff || isScreenSharing, className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!isVideoEnabled || isVideoOff || isScreenSharing ? "bg-gray-700/50 text-white/50" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: /* @__PURE__ */ jsx(RefreshCcw, { className: "w-6 h-6" }) }),
+      /* @__PURE__ */ jsx("button", { onClick: toggleScreenShare, disabled: !isVideoEnabled || (isVideoOff && !isScreenSharing), className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!isVideoEnabled || isVideoOff ? "bg-gray-700/50 text-white/50" : isScreenSharing ? "bg-green-500 text-white hover:bg-green-600" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isScreenSharing ? /* @__PURE__ */ jsx(ScreenShareOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(ScreenShare, { className: "w-6 h-6" }) }),
+      /* @__PURE__ */ jsxs("button", { onClick: onEndCall, className: "w-16 h-16 sm:w-20 sm:h-20 shrink-0 bg-red-600 rounded-full text-white shadow-lg hover:bg-red-700 transform hover:scale-110 transition-all flex flex-col items-center justify-center gap-1", children: [
         /* @__PURE__ */ jsx(PhoneOff, { className: "w-8 h-8" }),
         /* @__PURE__ */ jsx("span", { className: "text-[10px] font-bold", children: "\u7D42\u4E86" })
       ] }),
-      isVideoEnabled && /* @__PURE__ */ jsx("button", { onClick: toggleVideo, className: `w-16 h-16 rounded-full ${isVideoOff ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isVideoOff ? /* @__PURE__ */ jsx(VideoOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Video, { className: "w-6 h-6" }) })
+      isVideoEnabled && /* @__PURE__ */ jsx("button", { onClick: toggleVideo, className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${isVideoOff ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isVideoOff ? /* @__PURE__ */ jsx(VideoOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Video, { className: "w-6 h-6" }) })
     ] })
   ] });
 };
@@ -4654,7 +4664,12 @@ function LiveStreamModal({ open, onClose, user }) {
 }
 const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveChatId, setView, db: db2, appId: appId2, mutedChats, toggleMuteChat, showNotification, addFriendById, startChatWithUser, startVideoCall }) => {
   const [messages, setMessages] = useState([]);
-  const [text, setText] = useState("");
+  const [text, setText] = useChatDraft(user.uid, activeChatId);
+  const [chatToolsOpen, setChatToolsOpen] = useState(false);
+  const composingRef = useRef(false);
+  const sendingRef = useRef(false);
+  const draftTextRef = useRef(text);
+  draftTextRef.current = text;
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [pollModalOpen, setPollModalOpen] = useState(false);
@@ -4875,7 +4890,8 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
   };
   const sendMessage = async (content, type = "text", additionalData = {}, file = null) => {
     if (profile?.isBanned) return showNotification("\u30A2\u30AB\u30A6\u30F3\u30C8\u304C\u5229\u7528\u505C\u6B62\u3055\u308C\u3066\u3044\u307E\u3059 \u{1F6AB}");
-    if (!content && !file && type === "text" || isUploading) return;
+    if ((!String(content || "").trim() && !file && type === "text") || isUploading || sendingRef.current) return;
+    sendingRef.current = true;
     setIsUploading(true);
     setUploadProgress(0);
     const currentReply = replyTo;
@@ -4910,7 +4926,6 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
         await setDoc(newMsgRef, { senderId: user.uid, content: storedContent, type, preview: previewData, ...additionalData, ...replyData, ...fileData, hasChunks: false, chunkCount: 0, isUploading: true, createdAt: serverTimestamp(), readBy: [user.uid] });
         await updateDoc(doc(db2, "artifacts", appId2, "public", "data", "chats", activeChatId), updateData);
         pushNotify(user, { kind: "message", chatId: activeChatId });
-        setText("");
         setPlusMenuOpen(false);
         setContactModalOpen(false);
         setTimeout(() => {
@@ -4972,7 +4987,7 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
           }
           await updateDoc(doc(db2, "artifacts", appId2, "public", "data", "chats", activeChatId), updateData);
           pushNotify(user, { kind: "message", chatId: activeChatId });
-          setText("");
+          if (type === "text" && draftTextRef.current === content) setText("");
           setPlusMenuOpen(false);
           setContactModalOpen(false);
           setTimeout(() => {
@@ -4984,6 +4999,7 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
       console.error(e);
       showNotification("\u9001\u4FE1\u306B\u5931\u6557\u3057\u307E\u3057\u305F");
     } finally {
+      sendingRef.current = false;
       setIsUploading(false);
       setUploadProgress(0);
     }
@@ -5271,10 +5287,11 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
       ] }) }),
       messages.filter((m) => !(profile?.blockedUsers || []).includes(m.senderId)).map((m) => {
         const sender = allUsers.find((u) => u.uid === m.senderId) || (m.isBot ? { uid: m.senderId, name: m.senderName || "外部連携", avatar: m.senderAvatar || "", isBot: true } : void 0);
-        return /* @__PURE__ */ jsx(MessageItem, { m, user, sender, isGroup, db: db2, appId: appId2, chatId: activeChatId, addFriendById, onEdit: handleEditMessage, onDelete: handleDeleteMessage, onPreview: handlePreviewMedia, onReply: setReplyTo, onReaction: handleReaction, allUsers, onStickerClick, onShowProfile: (u) => { if (!u?.isBot) setViewProfile(u); }, onJoinCall: handleJoinCall }, m.id);
+        return jsx("div", { id: `chat-message-${m.id}`, children: jsx(MessageItem, { m, user, sender, isGroup, db: db2, appId: appId2, chatId: activeChatId, addFriendById, onEdit: handleEditMessage, onDelete: handleDeleteMessage, onPreview: handlePreviewMedia, onReply: setReplyTo, onReaction: handleReaction, allUsers, onStickerClick, onShowProfile: (u) => { if (!u?.isBot) setViewProfile(u); }, onJoinCall: handleJoinCall }) }, m.id);
       }),
       /* @__PURE__ */ jsx("div", { ref: scrollRef, className: "h-2 w-full" })
     ] }),
+    chatToolsOpen && jsx(ChatTools, { uid: user.uid, messages: messages.filter(m => !(profile?.blockedUsers || []).includes(m.senderId)), users: allUsers, title, text, onInsert: setText, onClose: () => setChatToolsOpen(false), canLoadMore: messages.length >= messageLimit, onLoadMore: () => setMessageLimit(n => n + 50), onJump: id => { requestAnimationFrame(() => { const el = document.getElementById(`chat-message-${id}`); el?.scrollIntoView({ block: "center", behavior: "smooth" }); el?.classList.add("chat-jump-highlight"); setTimeout(() => el?.classList.remove("chat-jump-highlight"), 2200); }); } }),
     previewMedia && /* @__PURE__ */ jsxs("div", { className: "fixed inset-0 z-[100] bg-black flex flex-col items-center justify-center p-4", onClick: () => setPreviewMedia(null), children: [
       /* @__PURE__ */ jsx("button", { className: "absolute top-6 right-6 text-white p-2 rounded-full bg-white/20", children: /* @__PURE__ */ jsx(X, { className: "w-6 h-6" }) }),
       previewMedia.type === "video" ? /* @__PURE__ */ jsx("video", { src: previewMedia.src, controls: true, autoPlay: true, className: "max-w-full max-h-[85vh] rounded shadow-2xl", onClick: (e) => e.stopPropagation() }) : /* @__PURE__ */ jsx("img", { src: previewMedia.src, className: "max-w-full max-h-[85vh] object-contain rounded shadow-2xl", onClick: (e) => e.stopPropagation() })
@@ -5317,7 +5334,7 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
         await sendMessage(p.question, "poll", { options: p.options, multiple: p.multiple, votes: {} });
       }
     }),
-    !groupSettingsOpen && plusMenuOpen && /* @__PURE__ */ jsxs("div", { className: "absolute bottom-16 left-4 right-4 bg-white rounded-3xl p-4 shadow-2xl grid grid-cols-4 gap-4 animate-in slide-in-from-bottom-4 z-20", children: [
+    !groupSettingsOpen && plusMenuOpen && /* @__PURE__ */ jsxs("div", { className: "absolute bottom-16 left-4 right-4 max-h-[65dvh] overflow-y-auto bg-white rounded-3xl p-4 shadow-2xl grid grid-cols-4 gap-4 animate-in slide-in-from-bottom-4 z-20", children: [
       /* @__PURE__ */ jsxs("label", { className: "flex flex-col items-center gap-2 cursor-pointer", children: [
         /* @__PURE__ */ jsx("div", { className: "p-3 bg-green-50 rounded-2xl", children: /* @__PURE__ */ jsx(ImageIcon, { className: "w-6 h-6 text-green-500" }) }),
         /* @__PURE__ */ jsx("span", { className: "text-[10px] font-bold", children: "\u753B\u50CF" }),
@@ -5352,6 +5369,7 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
         /* @__PURE__ */ jsx("div", { className: "p-3 bg-orange-50 rounded-2xl", children: /* @__PURE__ */ jsx(Coins, { className: "w-6 h-6 text-orange-500" }) }),
         /* @__PURE__ */ jsx("span", { className: "text-[10px] font-bold", children: "\u9001\u91D1" })
       ] }),
+      jsx("button", { onClick: () => { setPlusMenuOpen(false); setChatToolsOpen(true); }, className: "flex flex-col items-center gap-2", "aria-label": "トークの便利機能", children: jsxs(Fragment, { children: [jsx("div", { className: "p-3 bg-green-50 rounded-2xl", children: jsx(Search, { className: "w-6 h-6 text-green-600" }) }), jsx("span", { className: "text-[10px] font-bold", children: "便利機能" })] }) }),
       /* @__PURE__ */ jsx(ChatPlusItems, { onLocation: () => { setPlusMenuOpen(false); setLocationModalOpen(true); }, onPoll: () => { setPlusMenuOpen(false); setPollModalOpen(true); } })
     ] }),
     !groupSettingsOpen && /* @__PURE__ */ jsxs("div", { className: "px-3 py-2 bg-[#f1f2f4] border-t border-gray-300 flex flex-col gap-1.5 relative z-10", children: [
@@ -5377,8 +5395,8 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
         /* @__PURE__ */ jsx("button", { onClick: () => setReplyTo(null), className: "p-1 hover:bg-gray-200 rounded-full", children: /* @__PURE__ */ jsx(X, { className: "w-4 h-4 text-gray-500" }) })
       ] }),
       /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-3", children: [
-        /* @__PURE__ */ jsx("button", { onClick: () => setPlusMenuOpen(!plusMenuOpen), className: "p-1", children: /* @__PURE__ */ jsx(Plus, { className: "w-6 h-6 text-gray-400" }) }),
-        !isRecording ? /* @__PURE__ */ jsx("input", { className: "flex-1 bg-[#e6e6ea] rounded-full px-4 py-2 text-sm leading-none focus:outline-none placeholder:text-[#9ca3af]", placeholder: "\u30E1\u30C3\u30BB\u30FC\u30B8\u3092\u5165\u529B", value: text, onChange: (e) => setText(e.target.value), onKeyPress: (e) => e.key === "Enter" && sendMessage(text) }) : /* @__PURE__ */ jsx("div", { className: "flex-1 bg-red-50 rounded-full px-4 py-2 flex items-center justify-between animate-pulse", children: /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-2 text-red-500 font-bold text-[11px]", children: [
+        /* @__PURE__ */ jsx("button", { onClick: () => setPlusMenuOpen(!plusMenuOpen), "aria-label": "トークメニュー", className: "p-1", children: /* @__PURE__ */ jsx(Plus, { className: "w-6 h-6 text-gray-400" }) }),
+        !isRecording ? /* @__PURE__ */ jsx("textarea", { rows: 1, className: "min-w-0 flex-1 bg-[#e6e6ea] rounded-2xl px-4 py-2 text-sm leading-5 resize-none max-h-28 focus:outline-none placeholder:text-[#9ca3af]", placeholder: "\u30E1\u30C3\u30BB\u30FC\u30B8\u3092\u5165\u529B", value: text, onChange: (e) => setText(e.target.value), onCompositionStart: () => { composingRef.current = true; }, onCompositionEnd: () => { composingRef.current = false; }, onKeyDown: (e) => { if (e.key === "Enter" && !e.shiftKey && !composingRef.current && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); sendMessage(text); } } }) : /* @__PURE__ */ jsx("div", { className: "flex-1 bg-red-50 rounded-full px-4 py-2 flex items-center justify-between animate-pulse", children: /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-2 text-red-500 font-bold text-[11px]", children: [
           /* @__PURE__ */ jsx("div", { className: "w-2 h-2 rounded-full bg-red-500 animate-ping" }),
           "\u9332\u97F3\u4E2D... ",
           Math.floor(recordingTime / 60),
@@ -8434,7 +8452,7 @@ const leaveGroupCall = async (chatId, sessionId, { forceClear = false } = {}) =>
       ] }) : /* @__PURE__ */ jsxs("div", { className: "flex-1 overflow-hidden relative", children: [
         view === "home" && /* @__PURE__ */ jsx(HomeView, { user, profile, allUsers, chats, setView, setActiveChatId, setSearchModalOpen, startChatWithUser, showNotification }),
         view === "voom" && /* @__PURE__ */ jsx(VoomView, { user, allUsers, profile, posts, showNotification, db, appId, onLoadMore: loadMorePosts, hasMore: postsHasMore, loadingMore: postsLoadingMore }),
-        view === "chatroom" && /* @__PURE__ */ jsx(ChatRoomView, { user, profile, allUsers, chats, activeChatId, setActiveChatId, setView, db, appId, mutedChats, toggleMuteChat, showNotification, addFriendById, startChatWithUser, startVideoCall }),
+        view === "chatroom" && /* @__PURE__ */ jsx(ChatRoomView, { user, profile, allUsers, chats, activeChatId, setActiveChatId, setView, db, appId, mutedChats, toggleMuteChat, showNotification, addFriendById, startChatWithUser, startVideoCall }, `${user.uid}:${activeChatId}`),
         view === "profile" && /* @__PURE__ */ jsx(ProfileEditView, { user, profile, setView, showNotification, copyToClipboard }),
         view === "qr" && /* @__PURE__ */ jsx(QRScannerView, { user, setView, addFriendById }),
         view === "group-create" && /* @__PURE__ */ jsx(GroupCreateView, { user, profile, allUsers, chats, setView, showNotification }),
@@ -8497,7 +8515,7 @@ const leaveGroupCall = async (chatId, sessionId, { forceClear = false } = {}) =>
       ] }) }),
       /* @__PURE__ */ jsx(AlarmWatcher, {}),
       user && /* @__PURE__ */ jsx(RingSync, { db, appId, uid: user.uid }),
-      user && /* @__PURE__ */ jsx(LaunchNotifier, { user, chats, mutedChats, hiddenChats: profile?.hiddenChats, setView, setActiveChatId, allUsers, db, appId, showNotification }),
+      user && /* @__PURE__ */ jsx(LaunchNotifier, { user, profile, chats, mutedChats, hiddenChats: profile?.hiddenChats, setView, setActiveChatId, allUsers, db, appId, showNotification }),
       user && /* @__PURE__ */ jsx(PaymentWatcher, { user, db, appId, setView, showNotification }),
       user && !activeCall && NAV_VIEWS.includes(view) && /* @__PURE__ */ jsx(BottomNav, {
         view,

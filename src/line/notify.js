@@ -5,6 +5,7 @@ import { fetchNews } from "./newsApi";
 import { getPrefs, setPrefs, getMutedChats } from "./prefs";
 import { syncPush } from "./pushClient";
 import ShareSheet from "./ShareSheet";
+import { parseShare, readPendingShare, savePendingShare, clearPendingShare } from "./shareTarget";
 
 export { getPrefs, setPrefs };
 const DISMISS_KEY = "notifyBannerDismissed";
@@ -82,22 +83,22 @@ export const notifyNewMessage = (chatId, chat, lastMsg) => {
 // 通知タップ / 共有ターゲットで渡された URL（?chat=ID / ?open=画面 / ?share_*=...）を解釈
 const parseLaunch = (search) => {
   const p = new URLSearchParams(search);
-  const share = { title: p.get("share_title") || "", text: p.get("share_text") || "", url: p.get("share_url") || "" };
+  const share = parseShare(search);
   return {
     chat: p.get("chat"),
     open: p.get("open"),
-    share: share.title || share.text || share.url ? share : null,
+    share,
   };
 };
 
 
 // アプリ起動時: 未読 / 最新ニュースを通知。通知の許可を促すバナーも出します。
 // あわせて、プッシュ購読の同期・通知タップでの画面遷移・共有の受け取り・アプリアイコンのバッジ表示も行います。
-export const LaunchNotifier = ({ user, chats, mutedChats, hiddenChats, setView, setActiveChatId, allUsers, db, appId, showNotification }) => {
+export const LaunchNotifier = ({ user, profile, chats, mutedChats, hiddenChats, setView, setActiveChatId, allUsers, db, appId, showNotification }) => {
   const [perm, setPerm] = useState(notifyPermission());
   const [dismissed, setDismissed] = useState(() => { try { return localStorage.getItem(DISMISS_KEY) === "1"; } catch { return false; } });
   const [pendingChat, setPendingChat] = useState(null);
-  const [share, setShare] = useState(null);
+  const [share, setShare] = useState(readPendingShare);
   const latest = useRef({ chats, mutedChats, hiddenChats });
   latest.current = { chats, mutedChats, hiddenChats };
 
@@ -105,8 +106,14 @@ export const LaunchNotifier = ({ user, chats, mutedChats, hiddenChats, setView, 
     const { chat, open, share: sh } = parseLaunch(search);
     if (open) goTo(setView, open);
     if (chat) setPendingChat(chat);
-    if (sh) setShare(sh);
+    if (sh) { savePendingShare(sh); setShare(sh); }
   };
+
+  useEffect(() => {
+    const receive = e => { if (e.detail && typeof e.detail.text === "string") { savePendingShare(e.detail); setShare(e.detail); } };
+    window.addEventListener("chat-share", receive);
+    return () => window.removeEventListener("chat-share", receive);
+  }, []);
 
   // 起動URL（通知タップで開かれた場合 / 共有された場合）
   useEffect(() => {
@@ -114,7 +121,9 @@ export const LaunchNotifier = ({ user, chats, mutedChats, hiddenChats, setView, 
     const { chat, open, share: sh } = parseLaunch(window.location.search);
     if (!chat && !open && !sh) return;
     route(window.location.search);
-    window.history.replaceState({}, "", window.location.pathname);
+    const url = new URL(window.location.href);
+    ["chat", "open", "share_title", "share_text", "share_url"].forEach(k => url.searchParams.delete(k));
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // すでに開いているアプリに通知タップが届いた場合（Service Worker からのメッセージ）
@@ -180,8 +189,8 @@ export const LaunchNotifier = ({ user, chats, mutedChats, hiddenChats, setView, 
     return () => clearTimeout(t);
   }, [user, perm]);
 
-  const shareSheet = share && user ? (
-    <ShareSheet share={share} user={user} chats={chats} allUsers={allUsers} db={db} appId={appId} onClose={() => setShare(null)} showNotification={showNotification} />
+  const shareSheet = share && user && profile ? (
+    <ShareSheet key={JSON.stringify(share)} share={share} user={user} chats={profile.isBanned ? [] : chats.filter(c => !hiddenChats?.includes(c.id) && (c.isGroup || !c.participants?.some(id => profile.blockedUsers?.includes(id))))} allUsers={allUsers} db={db} appId={appId} onClose={() => { clearPendingShare(); setShare(null); }} showNotification={showNotification} />
   ) : null;
 
   if (!user || perm !== "default" || dismissed) return shareSheet;
