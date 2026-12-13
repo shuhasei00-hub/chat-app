@@ -1,9 +1,9 @@
 // プッシュ通知の共通処理（購読の保存 / ユーザー宛て送信 / 重複送信の防止）
 import { commit, fieldPath, getServerDoc, mergeServerDoc, serverDocName, toFields, deleteServerDoc } from "./firestore.js";
-import { b64uDecode, isAllowedEndpoint, sendWebPush } from "./webpush.js";
+import { b64uDecode, isAllowedEndpoint, sendWebPush, vapidKeys } from "./webpush.js";
 import { HttpError } from "./util.js";
 
-export const pushConfigured = (env) => !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY);
+export const pushConfigured = (env) => !!(env.FIREBASE_SERVICE_ACCOUNT && vapidKeys(env));
 
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 // 購読のキー。Firestoreのフィールド名として使えるよう、先頭に英字を付ける

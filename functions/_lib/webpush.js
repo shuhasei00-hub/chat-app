@@ -1,4 +1,5 @@
-// Web Push を Workers の WebCrypto だけで実装（外部ライブラリ不要）
+import { createECDH } from "node:crypto";
+// Web Push を Workers の WebCrypto で実装（公開鍵の復元のみ node:crypto）
 //   - 暗号化: RFC 8291（aes128gcm）  - 認証: RFC 8292（VAPID, ES256）  - 配送: RFC 8030
 const enc = new TextEncoder();
 
@@ -52,29 +53,52 @@ export const encryptPayload = async ({ p256dh, auth }, plaintext, opts = {}) => 
   return concat(header, asPublic, cipher);
 };
 
+// Worker の変数は書き換えず、既存の秘密鍵に対応する公開鍵を使う。
+// 無効な秘密鍵や異なるペアを検出したときは端末の再購読を行わない。
+let lastPair;
+export const vapidKeys = (env) => {
+  const secret = env.VAPID_PRIVATE_KEY?.trim();
+  if (!secret) return null;
+  const configured = env.VAPID_PUBLIC_KEY?.trim();
+  if (lastPair?.secret === secret && lastPair.configured === configured) return lastPair.keys;
+  try {
+    const raw = b64uDecode(secret);
+    if (raw.length !== 32) return null;
+    const ec = createECDH("prime256v1");
+    ec.setPrivateKey(raw);
+    const publicKey = b64uEncode(ec.getPublicKey());
+    if (configured && b64uEncode(b64uDecode(configured)) !== publicKey) return null;
+    const keys = { publicKey, privateKey: b64uEncode(raw) };
+    lastPair = { secret, configured, keys };
+    return keys;
+  } catch { return null; }
+};
+
 let cachedKey = { pub: "", key: null };
-const signingKey = async (env) => {
-  if (cachedKey.key && cachedKey.pub === env.VAPID_PUBLIC_KEY) return cachedKey.key;
-  const pub = b64uDecode(env.VAPID_PUBLIC_KEY);
+const signingKey = async ({ publicKey, privateKey }) => {
+  if (cachedKey.key && cachedKey.pub === publicKey) return cachedKey.key;
+  const pub = b64uDecode(publicKey);
   if (pub.length !== 65) throw new Error("VAPID_PUBLIC_KEY が不正です（65バイトのbase64url）");
   const key = await crypto.subtle.importKey(
     "jwk",
-    { kty: "EC", crv: "P-256", x: b64uEncode(pub.slice(1, 33)), y: b64uEncode(pub.slice(33, 65)), d: env.VAPID_PRIVATE_KEY },
+    { kty: "EC", crv: "P-256", x: b64uEncode(pub.slice(1, 33)), y: b64uEncode(pub.slice(33, 65)), d: privateKey },
     { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"],
   );
-  cachedKey = { pub: env.VAPID_PUBLIC_KEY, key };
+  cachedKey = { pub: publicKey, key };
   return key;
 };
 
 export const vapidHeader = async (env, endpoint) => {
+  const keys = vapidKeys(env);
+  if (!keys) throw new Error("VAPID鍵を確認してください");
   const head = b64uEncode(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
   const claim = b64uEncode(enc.encode(JSON.stringify({
     aud: new URL(endpoint).origin,
     exp: Math.floor(Date.now() / 1000) + 12 * 3600,
     sub: env.VAPID_SUBJECT || "mailto:admin@example.com",
   })));
-  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, await signingKey(env), enc.encode(`${head}.${claim}`));
-  return `vapid t=${head}.${claim}.${b64uEncode(sig)}, k=${env.VAPID_PUBLIC_KEY}`;
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, await signingKey(keys), enc.encode(`${head}.${claim}`));
+  return `vapid t=${head}.${claim}.${b64uEncode(sig)}, k=${keys.publicKey}`;
 };
 
 // 購読の endpoint は利用者が登録できる値なので、既知のプッシュサービス以外には送らない（SSRF対策）

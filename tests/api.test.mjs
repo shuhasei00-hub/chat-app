@@ -117,6 +117,14 @@ store.set(`${PUB}/users/alice`, { name: S("アリス") });
 store.set(`${PUB}/users/bob`, { name: S("ボブ") });
 store.set(`${PUB}/chats/c1`, { participants: { arrayValue: { values: [S("alice"), S("bob")] } }, isGroup: { booleanValue: false } });
 
+test("VAPID: 秘密鍵だけのとき公開鍵を復元し、不正な鍵や異なるペアは拒否", async () => {
+  const get = async options => (await worker.fetch(new Request("https://chat.example.com/api/push/key"), { ...env, ...options }, {})).json();
+  assert.deepEqual(await get({ VAPID_PUBLIC_KEY: undefined }), { enabled: true, publicKey: VAPID_PUB });
+  for (const options of [{ VAPID_PRIVATE_KEY: "" }, { VAPID_PRIVATE_KEY: "wrong" }, { VAPID_PRIVATE_KEY: crypto.randomBytes(32).toString("base64url") }, { FIREBASE_SERVICE_ACCOUNT: "" }]) {
+    assert.deepEqual(await get(options), { enabled: false, publicKey: null });
+  }
+});
+
 test("診断・公開鍵", async () => {
   const k = await call("GET", "/api/push/key");
   assert.equal(k.data.publicKey, VAPID_PUB);

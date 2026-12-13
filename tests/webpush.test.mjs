@@ -74,6 +74,11 @@ test("VAPID: ES256署名を公開鍵で検証できる", async () => {
   const ok = crypto.verify("sha256", Buffer.from(`${m[1]}.${m[2]}`), { key: kp.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(m[3], "base64url"));
   assert.equal(ok, true);
   assert.equal(m[4], env.VAPID_PUBLIC_KEY);
+  const derived = await vapidHeader({ VAPID_PRIVATE_KEY: jwk.d }, "https://fcm.googleapis.com/fcm/send/abc");
+  const [, token, key] = /^vapid t=(.+), k=(.+)$/.exec(derived);
+  const [head, body, sig] = token.split(".");
+  assert.equal(key, env.VAPID_PUBLIC_KEY);
+  assert.ok(crypto.verify("sha256", Buffer.from(head + "." + body), { key: kp.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url")));
 });
 
 test("endpoint の許可リスト（SSRF対策）", () => {

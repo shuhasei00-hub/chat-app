@@ -1,0 +1,25 @@
+#chat-app-share {
+  display: inline-flex;
+  vertical-align: top;
+  width: 70px;
+  flex-direction: column;
+  align-items: center;
+  flex: 0 0 70px;
+  margin: 0 8px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--yt-spec-text-primary, inherit);
+  font: 500 12px/18px Roboto, Arial, sans-serif;
+  cursor: pointer;
+}
+#chat-app-share::before {
+  content: "";
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  margin: 5px 0 10px;
+  background: #06c755 url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20512%20512%22%3E%3Crect%20width%3D%22512%22%20height%3D%22512%22%20fill%3D%22%2306C755%22/%3E%3Cpath%20d%3D%22M256%20110c-84%200-152%2056-152%20126%200%2040%2022%2076%2058%2099-2%2016-9%2040-23%2058%2028-4%2054-18%2072-34%2014%203%2029%205%2045%205%2084%200%20152-56%20152-126S340%20110%20256%20110z%22%20fill%3D%22%23fff%22/%3E%3Ccircle%20cx%3D%22206%22%20cy%3D%22236%22%20r%3D%2216%22%20fill%3D%22%2306C755%22/%3E%3Ccircle%20cx%3D%22256%22%20cy%3D%22236%22%20r%3D%2216%22%20fill%3D%22%2306C755%22/%3E%3Ccircle%20cx%3D%22306%22%20cy%3D%22236%22%20r%3D%2216%22%20fill%3D%22%2306C755%22/%3E%3C/svg%3E") center/cover;
+}
+#chat-app-share:hover::before { filter: brightness(.9); }
+#chat-app-share:focus-visible { outline: 2px solid #06c755; outline-offset: -2px; }

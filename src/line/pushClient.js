@@ -49,7 +49,7 @@ export const syncPush = async (user) => {
     const res = await post(user, "/api/push/subscribe", {
       subscription: sub.toJSON(), prefs: serverPrefs(), muted: getMutedChats(), ua: navigator.userAgent.slice(0, 120),
     });
-    return res.ok ? { ok: true } : { ok: false, reason: "server" };
+    return res.ok ? { ok: true } : { ok: false, reason: "registration" };
   } catch (error) {
     return { ok: false, reason: "error", error };
   }
@@ -115,10 +115,10 @@ export const getPushStatus = async () => {
   try {
     const k = await fetch("/api/push/key").then((r) => (r.ok ? r.json() : null));
     st.serverEnabled = k ? !!k.enabled : null;
-  } catch { st.serverEnabled = null; }
-  try {
+    if (!k?.enabled || !k.publicKey || !st.supported || st.permission !== "granted") return st;
     const reg = await navigator.serviceWorker?.getRegistration();
-    st.subscribed = !!(await reg?.pushManager?.getSubscription());
+    const sub = await reg?.pushManager?.getSubscription();
+    st.subscribed = sameKey(sub?.options?.applicationServerKey, k.publicKey);
   } catch { /* 無視 */ }
   return st;
 };

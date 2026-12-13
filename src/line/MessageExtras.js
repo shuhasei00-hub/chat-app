@@ -54,7 +54,7 @@ export const TranslateBox = ({ text, onClose }) => {
     let alive = true;
     setState({ loading: true, text: "", error: "" });
     const from = detectLang(text);
-    translateText(String(text).slice(0, 500), from === to ? (to === "ja" ? "en" : "ja") : from, to)
+    translateText(String(text).slice(0, 500), from, to)
       .then((t) => alive && setState({ loading: false, text: t, error: "" }))
       .catch((e) => alive && setState({ loading: false, text: "", error: e.message }));
     return () => { alive = false; };

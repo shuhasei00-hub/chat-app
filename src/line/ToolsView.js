@@ -18,8 +18,7 @@ const Translate = ({ showNotification }) => {
     if (!t) return;
     setBusy(true); setOut("");
     try {
-      let f = from === "auto" ? detectLang(t) : from;
-      if (f === to) f = to === "ja" ? "en" : "ja";
+      const f = from === "auto" ? detectLang(t) : from;
       setOut(await translateText(t, f, to));
     } catch (e) { showNotification?.(e.message); }
     setBusy(false);
@@ -48,7 +47,7 @@ const Translate = ({ showNotification }) => {
           <button onClick={() => copy(out, showNotification)} className="mt-3 text-xs font-bold text-green-600 flex items-center gap-1"><Copy className="w-3 h-3" />コピー</button>
         </div>
       )}
-      <p className="text-[10px] text-gray-400">翻訳は MyMemory（無料枠あり）を利用しています。トーク内のメッセージは、長押しメニューの「翻訳」でも翻訳できます。</p>
+      <p className="text-[10px] text-gray-400">翻訳時に文章を MyMemory に送ります。中継に失敗した場合は端末から直接接続します。トーク内のメッセージは、長押しメニューの「翻訳」でも翻訳できます。</p>
     </div>
   );
 };

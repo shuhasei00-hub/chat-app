@@ -7,7 +7,7 @@ import { getPrefs, setPrefs, requestPermission, showNotice, enablePeriodicNews, 
 import { getPushStatus, pushSupported, sendTestPush, syncPush, syncPushPrefs } from "./pushClient";
 import ShareSettings from "./ShareSettings";
 
-const APP_VERSION = "2.5.0";
+const APP_VERSION = "2.6.0";
 
 const Section = ({ title, children }) => (
   <div className="mt-4">
@@ -73,7 +73,8 @@ const SettingsView = ({ user, profile, allUsers, chats, setView, mutedChats, tog
     setNotifPerm(p);
     if (p === "granted") {
       showNotice("通知をオンにしました", "テスト通知です。メッセージや着信をお知らせします", { tag: "welcome" });
-      syncPush(user);
+      await syncPush(user);
+      refreshStatus();
     }
     else if (p === "denied") showNotification?.("ブラウザの設定から通知を許可してください");
   };
@@ -89,7 +90,7 @@ const SettingsView = ({ user, profile, allUsers, chats, setView, mutedChats, tog
     try {
       const r = await syncPush(user);
       if (!r.ok) {
-        showNotification?.({ permission: "通知を許可してください", unsupported: "この端末は対応していません（iPhoneは「ホーム画面に追加」が必要）", server: "サーバーのVAPID鍵が未設定です（README参照）" }[r.reason] || "登録に失敗しました");
+        showNotification?.({ permission: "通知を許可してください", unsupported: "この端末は対応していません（iPhoneは「ホーム画面に追加」が必要）", server: "サーバーの通知設定を確認できません" }[r.reason] || "登録に失敗しました");
       } else {
         const d = await sendTestPush(user);
         showNotification?.(d.ok ? "テスト通知を送りました。アプリを閉じて届くか確認してください" : "送信できませんでした");
@@ -125,8 +126,8 @@ const SettingsView = ({ user, profile, allUsers, chats, setView, mutedChats, tog
             const steps = [
               [!needHome && status.supported, "この端末で利用できる", needHome ? "iPhoneは Safari の共有ボタン →「ホーム画面に追加」で追加し、そのアイコンから開いてください" : "このブラウザはプッシュ通知に対応していません（Chrome / Edge / Firefox / Safariを使ってください）"],
               [status.permission === "granted", "通知を許可している", status.permission === "denied" ? "ブラウザ/端末の設定でこのサイトの通知を「許可」に変えてください（下の「ブラウザ通知」から変更はできません）" : "下の「ブラウザ通知」をタップして「許可」を選んでください"],
-              [status.serverEnabled === true, "サーバーの通知設定（VAPID鍵）", status.serverEnabled === null ? "サーバー(/api)に接続できません。Cloudflareにデプロイした環境で確認してください" : "管理者向け: Cloudflareの変数に VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY を登録して再デプロイが必要です"],
-              [status.subscribed, "この端末を通知の宛先に登録済み", "上の3つが✓になった状態で「テスト通知を送る」を押すと登録されます"],
+              [status.serverEnabled === true, "サーバーの通知設定（VAPID鍵）", status.serverEnabled === null ? "サーバー(/api)に接続できません。Cloudflareにデプロイした環境で確認してください" : "管理者はCloudflareのVAPID秘密鍵とFirebase設定を確認してください。公開鍵を指定する場合は同じペアが必要です。"],
+              [status.subscribed, "この端末で現在の公開鍵を使って購読中", "上の3つが✓になった状態で「テスト通知を送る」を押すと登録されます"],
             ];
             const next = steps.find((x) => !x[0]);
             return (

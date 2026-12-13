@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "YouTube からチャットに共有",
+  "description": "YouTube の共有欄に「チャット」を追加します。選んだリンクの宛先と内容をアプリで確認できます。",
+  "version": "1.0.0",
+  "icons": { "128": "icon.png" },
+  "content_scripts": [{
+    "matches": ["https://www.youtube.com/*"],
+    "js": ["share.js"],
+    "css": ["share.css"],
+    "run_at": "document_idle"
+  }]
+}

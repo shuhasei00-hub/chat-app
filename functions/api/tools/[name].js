@@ -4,6 +4,8 @@
 //   wiki?q=キーワード  /  wiki?title=記事名   Wikipedia（検索 / 要約）
 import { json } from "../../_lib/util.js";
 
+import { detectLang, memoryUrl, translatedText, translateChunks } from "../../../src/line/translation.js";
+
 const UA = "ChatApp/1.0 (+https://example.com; link-preview and tools)";
 const LANGS = new Set(["ja", "en", "zh-CN", "zh-TW", "ko", "es", "fr", "de", "it", "pt", "ru", "th", "vi", "id"]);
 const CURRENCIES = new Set(["JPY", "USD", "EUR", "GBP", "AUD", "CAD", "CHF", "CNY", "HKD", "KRW", "SGD", "THB", "INR", "NZD", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "BRL", "MXN", "ZAR", "TRY", "PHP", "MYR", "IDR", "ILS", "ISK", "RON", "BGN"]);
@@ -17,18 +19,26 @@ const cached = (data, ttl = 300) => json(data, 200, { "cache-control": `public, 
 
 const translate = async (p) => {
   const q = String(p.get("q") || "").trim();
-  const from = p.get("from") || "ja";
+  const from = p.get("from") === "auto" ? detectLang(q) : p.get("from") || "ja";
   const to = p.get("to") || "en";
   if (!q) return json({ error: "テキストを入力してください" }, 400);
   if (q.length > 500) return json({ error: "翻訳できるのは500文字までです" }, 400);
   if (!LANGS.has(from) || !LANGS.has(to)) return json({ error: "対応していない言語です" }, 400);
-  if (from === to) return cached({ text: q, from, to });
-  const d = await getJson(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=${encodeURIComponent(from + "|" + to)}`, 86400);
-  const text = d?.responseData?.translatedText;
-  if (!text || /MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(text) || Number(d.responseStatus) >= 400) {
-    return json({ error: "翻訳の利用上限に達したか、翻訳できませんでした。時間をおいてお試しください" }, 502);
+  if (from === to) return json({ text: q, from, to });
+  try {
+    // 会話の翻訳は共有キャッシュに残さない。中継不可の場合はブラウザから同じサービスを利用する。
+    const signal = AbortSignal.timeout(6500);
+    const text = await translateChunks(q, async part => {
+      const res = await fetch(memoryUrl(part, from, to), { signal, headers: { Accept: "application/json" } });
+      if (res.status === 429) return null;
+      if (!res.ok) throw new Error("upstream unavailable");
+      return translatedText(await res.json());
+    });
+    if (!text) return json({ error: "翻訳できませんでした。言語の設定を確認するか、時間をおいてお試しください" }, 422);
+    return json({ text, from, to });
+  } catch {
+    return json({ error: "翻訳サービスに接続できませんでした" }, 502);
   }
-  return cached({ text, from, to }, 86400);
 };
 
 const fx = async (p) => {

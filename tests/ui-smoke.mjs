@@ -12,6 +12,9 @@ import { createRoot } from 'react-dom/client';
 import { ChatRoomView, VideoCallView, GroupCallView } from './src/App';
 import { LaunchNotifier } from './src/line/notify';
 import { captureIncomingShare } from './src/line/shareTarget';
+import { getPushStatus } from './src/line/pushClient';
+window.checkStatus = getPushStatus;
+import ToolsView from './src/line/ToolsView';
 import ShareSettings from './src/line/ShareSettings';
 captureIncomingShare();
 localStorage.setItem('notifyBannerDismissed', '1');
@@ -27,7 +30,7 @@ function render() {
   root.render(mode === 'call' || mode === 'group' ?
     <Call user={user} chatId={mode === 'group' ? 'group' : 'chat'} room={{...props,chat:chats[mode==='group'?1:0]}} callData={{sessionId:'demo',callerId:'me'}} onEndCall={()=>{}} /> :
     <div className="relative flex flex-col h-screen max-w-[430px] mx-auto">
-      {mode === 'chat' ? <ChatRoomView {...props} /> : <ShareSettings />}
+      {mode === 'translate' ? <ToolsView /> : mode === 'chat' ? <ChatRoomView {...props} /> : <ShareSettings />}
       <LaunchNotifier {...props}/>
     </div>);
 }
@@ -119,6 +122,67 @@ try {
   const button = name=>page.getByRole("button",{name,exact:true});
   const fits = async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
   const shot = async name=>{ if(process.env.SCREENSHOT_DIR) await page.screenshot({path:process.env.SCREENSHOT_DIR+"/"+name+".png"}); };
+  // Recreate YouTube's dynamic panel, including a timestamp changed after opening.
+  const yt = await browser.newPage();
+  await yt.route("**/*", route => route.abort());
+  await yt.setContent('<div role="dialog"><div id="share-targets"></div><input id="share-url" value="https://youtu.be/first"></div>');
+  await yt.addStyleTag({path:"youtube-chat/share.css"});
+  await yt.addScriptTag({path:"youtube-chat/share.js"});
+  await yt.evaluate(() => {
+    const area = document.querySelector("#share-targets");
+    const list = document.createElement("yt-third-party-share-target-section-renderer");
+    list.append(document.createElement("yt-share-target-renderer"));
+    area.append(list);
+  });
+  const shareButton = yt.getByRole("button",{name:"チャット",exact:true});
+  await shareButton.waitFor({timeout:4000});
+  assert.equal(await shareButton.count(),1);
+  await yt.evaluate(() => {
+    window.links = [];
+    window.open = (...args) => window.links.push(args);
+    document.querySelector("#share-url").value = "https://youtu.be.example.com/untrusted";
+  });
+  await shareButton.click();
+  assert.deepEqual(await yt.evaluate(()=>window.links),[]);
+  await yt.locator("#share-url").fill("https://youtu.be/second?si=test&t=32");
+  await yt.locator("#chat-app-share").click();
+  const links = await yt.evaluate(()=>window.links);
+  assert.equal(links.length,1);
+  assert.equal(new URL(links[0][0]).origin,"https://chat-app.shuhasei00.workers.dev");
+  assert.equal(new URL(links[0][0]).searchParams.get("share_url"),"https://youtu.be/second?si=test&t=32");
+  await yt.close();
+  console.log("PASS YouTube panel URL validation and timestamp");
+  await visit("mode=translate");
+  const subscriptionFlags = await page.evaluate(async () => {
+    const serviceWorker = { getRegistration: async () => ({ pushManager:{getSubscription:async () =>
+      ({options:{applicationServerKey:new Uint8Array([1,2,3]).buffer}})} }) };
+    Object.defineProperty(navigator, "serviceWorker", {value:serviceWorker, configurable:true});
+    Object.defineProperty(window, "Notification", {value:{permission:"granted"}, configurable:true});
+    const originalFetch = window.fetch;
+    const flags = [];
+    for (const key of [null,"AQID","BAUG"]) {
+      window.fetch = async () => Response.json({enabled:!!key,publicKey:key});
+      flags.push((await window.checkStatus()).subscribed);
+    }
+    window.fetch = originalFetch;
+    return flags;
+  });
+  assert.deepEqual(subscriptionFlags,[false,true,false]);
+  console.log("PASS notification subscription matches current VAPID key");
+  await page.route("**/api/tools/translate?**", route => route.fulfill({status:502,json:{error:"外部サービスに接続できませんでした"}}));
+  await page.route("https://api.mymemory.translated.net/**", route => {
+    const url = new URL(route.request().url());
+    assert.equal(url.searchParams.get("q"),"what");
+    assert.equal(url.searchParams.get("langpair"),"en|ja");
+    return route.fulfill({headers:{"access-control-allow-origin":"*"},json:{responseStatus:200,responseData:{translatedText:"何"}}});
+  });
+  await visit("mode=translate");
+  await page.locator("select").nth(1).selectOption("ja");
+  await page.getByPlaceholder("翻訳したい文章（500文字まで）").fill("what");
+  await button("翻訳する").click();
+  await page.getByText("何",{exact:true}).waitFor({timeout:5000});
+  await fits();
+  console.log("PASS translation after relay failure");
   await visit("share_title=動画&share_text=https%3A%2F%2Fyoutu.be%2Fabc&share_url=https%3A%2F%2Fyoutu.be%2Fabc");
   const content=page.getByLabel("共有内容を編集");
   assert.equal(await content.inputValue(),"動画\nhttps://youtu.be/abc");
