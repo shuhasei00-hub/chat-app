@@ -1,6 +1,6 @@
 {
   "name": "chatapp",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "private": true,
   "dependencies": {
     "firebase": "^10.14.1",

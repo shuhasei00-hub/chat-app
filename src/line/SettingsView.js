@@ -7,7 +7,7 @@ import { getPrefs, setPrefs, requestPermission, showNotice, enablePeriodicNews, 
 import { getPushStatus, pushSupported, sendTestPush, syncPush, syncPushPrefs } from "./pushClient";
 import ShareSettings from "./ShareSettings";
 
-const APP_VERSION = "2.6.0";
+const APP_VERSION = "2.6.1";
 
 const Section = ({ title, children }) => (
   <div className="mt-4">

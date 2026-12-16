@@ -26,6 +26,7 @@ import { MessageActions, useFavorites, useReadingPosition } from "./line/ChatAct
 import CallTools from "./line/CallTools";
 import useChatDraft from "./line/useChatDraft";
 import ToolboxView from "./line/ToolboxView";
+import { ChatVideo, useChatMedia } from "./line/ChatMedia";
 import { LinkPreview, TranslateBox } from "./line/MessageExtras";
 import { pushNotify, syncPushPrefs, unsubscribePush, closeCallNotification, closeChatNotifications } from "./line/pushClient";
 import { useRing, stopRing } from "./line/ring";
@@ -289,14 +290,7 @@ const handleFileUpload = async (e, callback) => {
   if (file.type.startsWith("image")) type = "image";
   else if (file.type.startsWith("video")) type = "video";
   else if (file.type.startsWith("audio")) type = "audio";
-  if (file.size > 1024 * 1024 || type === "video" || type === "file") {
-    const objectUrl = URL.createObjectURL(file);
-    callback(objectUrl, type, file);
-  } else {
-    const reader = new FileReader();
-    reader.onload = (event) => callback(event.target.result, type, file);
-    reader.readAsDataURL(file);
-  }
+  callback("", type, file);
 };
 const handleCompressedUpload = (e, callback) => {
   const files = e.target.files;
@@ -376,57 +370,32 @@ const generateThumbnail = (file) => {
       reader.readAsDataURL(file);
     } else if (file.type.startsWith("video")) {
       const video = document.createElement("video");
+      const url = URL.createObjectURL(file);
+      const finish = (result) => {
+        clearTimeout(timeout);
+        video.onerror = video.onseeked = video.onloadeddata = null;
+        video.removeAttribute("src");
+        video.load();
+        URL.revokeObjectURL(url);
+        resolve(result);
+      };
+      const timeout = setTimeout(() => finish(null), 2000);
       video.muted = true;
       video.playsInline = true;
       video.crossOrigin = "anonymous";
-      video.preload = "metadata";
-      const capture = () => {
+      video.preload = "auto";
+      video.onloadeddata = () => {
         try {
           const canvas = document.createElement("canvas");
-          let width = video.videoWidth;
-          let height = video.videoHeight;
-          if (!width || !height) {
-            resolve(null);
-            return;
-          }
-          if (width > height) {
-            if (width > MAX_SIZE) {
-              height *= MAX_SIZE / width;
-              width = MAX_SIZE;
-            }
-          } else {
-            if (height > MAX_SIZE) {
-              width *= MAX_SIZE / height;
-              height = MAX_SIZE;
-            }
-          }
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext("2d");
-          if (ctx) {
-            ctx.drawImage(video, 0, 0, width, height);
-            const dataUrl = canvas.toDataURL("image/jpeg", 0.5);
-            video.src = "";
-            video.load();
-            resolve(dataUrl);
-          } else resolve(null);
-        } catch (e) {
-          resolve(null);
-        }
+          const scale = Math.min(1, MAX_SIZE / Math.max(video.videoWidth, video.videoHeight));
+          canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+          canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+          canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+          finish(canvas.toDataURL("image/jpeg", 0.5));
+        } catch { finish(null); }
       };
-      video.onloadeddata = () => {
-        video.currentTime = 0.5;
-      };
-      video.onseeked = () => {
-        capture();
-      };
-      video.onerror = () => resolve(null);
-      setTimeout(() => resolve(null), 2e3);
-      try {
-        video.src = URL.createObjectURL(file);
-      } catch (e) {
-        resolve(null);
-      }
+      video.onerror = () => finish(null);
+      video.src = url;
     } else {
       resolve(null);
     }
@@ -2179,10 +2148,10 @@ const FriendProfileModal = ({ friend, onClose, onStartChat, onAddFriend, onTrans
     friend?.uid !== myUid && /* @__PURE__ */ jsx(BlockButton, { db, appId, myUid, friend, myProfile, showNotification, onClose })
   ] }) });
 };
-const MessageItem = React.memo(({ m, user, sender, starred, onStar, notify, isGroup, db: db2, appId: appId2, chatId, addFriendById, onEdit, onDelete, onPreview, onReply, onReaction, allUsers, onStickerClick, onShowProfile, onJoinCall }) => {
+const MessageItem = React.memo(({ m, lastVideo, user, sender, starred, onStar, notify, isGroup, db: db2, appId: appId2, chatId, addFriendById, onEdit, onDelete, onPreview, onReply, onReaction, allUsers, onStickerClick, onShowProfile, onJoinCall }) => {
   const isMe = m.senderId === user.uid;
-  const [mediaSrc, setMediaSrc] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const media = useChatMedia(m, db2, appId2, chatId, lastVideo);
+  const { src: mediaSrc, loading } = media;
   const [showMenu, setShowMenu] = useState(false);
   const menuRef = useRef(null);
   useEffect(() => {
@@ -2200,156 +2169,16 @@ const MessageItem = React.memo(({ m, user, sender, starred, onStar, notify, isGr
   }, [showMenu]);
   const [avatarError, setAvatarError] = useState(false);
   const [showTranslate, setShowTranslate] = useState(false);
-  const isInvalidBlob = !isMe && m.content?.startsWith("blob:");
-  const base64ToBlobUrl = async (base64Data, mimeType) => {
-    try {
-      const res = await fetch(`data:${mimeType};base64,${base64Data}`);
-      const blob = await res.blob();
-      return URL.createObjectURL(blob);
-    } catch (e) {
-      console.error("Blob creation failed", e);
-      return null;
-    }
-  };
-  const setBlobSrcFromBase64 = async (base64Data, mimeType) => {
-    const url = await base64ToBlobUrl(base64Data, mimeType);
-    if (url) setMediaSrc(url);
-  };
-  useEffect(() => {
-    if (isMe && m.content?.startsWith("blob:")) {
-      setMediaSrc(m.content);
+  const handleDownload = () => {
+    if (!mediaSrc) {
+      if (media.error) media.retry();
+      notify?.(media.error ? "ファイルを再読み込みしています" : "ファイルを読み込んでいます");
       return;
     }
-    return () => {
-      if (mediaSrc && mediaSrc.startsWith("blob:") && !isMe) URL.revokeObjectURL(mediaSrc);
-    };
-  }, [isMe, m.content]);
-  useEffect(() => {
-    if (isMe && m.content?.startsWith("blob:")) return;
-    if (m.hasChunks) {
-      if (mediaSrc && !mediaSrc.startsWith("blob:") && mediaSrc !== m.preview) return;
-      setLoading(true);
-      (async () => {
-        try {
-          let base64Data = "";
-          const loadChunksReliable = async () => {
-            const total = m.chunkCount || null;
-            const pathBase = collection(db2, "artifacts", appId2, "public", "data", "chats", chatId, "messages", m.id, "chunks");
-            if (!total) {
-              // fallback: query orderBy index
-              const snap = await getDocs(query(pathBase, orderBy("index", "asc")));
-              const parts = [];
-              snap.forEach((d) => parts.push(d.data().data || ""));
-              return parts.join("");
-            }
-            const parts = new Array(total).fill(null);
-            const missing = new Set(Array.from({ length: total }, (_, i) => i));
-            const CONCURRENCY = 8;
-            for (let attempt = 0; attempt < 5 && missing.size > 0; attempt++) {
-              const idxs = Array.from(missing);
-              let cursor = 0;
-              const workers = Array.from({ length: Math.min(CONCURRENCY, idxs.length) }, async () => {
-                while (cursor < idxs.length) {
-                  const i = idxs[cursor++];
-                  try {
-                    const d = await getDoc(doc(pathBase, `${i}`));
-                    if (d.exists()) {
-                      const v = d.data().data || "";
-                      if (v) {
-                        parts[i] = v;
-                        missing.delete(i);
-                      }
-                    }
-                  } catch {
-                    // ignore; will retry
-                  }
-                }
-              });
-              await Promise.all(workers);
-              if (missing.size > 0) {
-                // exponential backoff
-                await new Promise((r) => setTimeout(r, 250 * Math.pow(2, attempt)));
-              }
-            }
-            if (missing.size > 0) {
-              throw new Error(`Missing chunks: ${Array.from(missing).slice(0, 10).join(",")}${missing.size > 10 ? "..." : ""}`);
-            }
-            return parts.join("");
-          };
-          base64Data = await loadChunksReliable();
-          if (base64Data) {
-            let mimeType = m.mimeType;
-            if (!mimeType) {
-              if (m.type === "video") mimeType = "video/mp4";
-              else if (m.type === "image") mimeType = "image/jpeg";
-              else if (m.type === "audio") mimeType = "audio/webm";
-              else mimeType = "application/octet-stream";
-            }
-            if (m.type !== "text" && m.type !== "contact") await setBlobSrcFromBase64(base64Data, mimeType);
-          } else if (m.preview) {
-            setMediaSrc(m.preview);
-          }
-        } catch (e) {
-          console.error("Failed to load chunks", e);
-          if (m.preview) setMediaSrc(m.preview);
-        } finally {
-          setLoading(false);
-        }
-      })();
-    } else {
-      if (isInvalidBlob) {
-        setMediaSrc(m.preview);
-      } else {
-        setMediaSrc(m.content || m.preview);
-      }
-    }
-  }, [m.id, chatId, m.content, m.hasChunks, isMe, isInvalidBlob, m.preview, m.type, m.mimeType, m.chunkCount]);
-  const handleDownload = async () => {
-    if (m.content && m.content.startsWith("blob:")) {
-      const a = document.createElement("a");
-      a.href = m.content;
-      a.download = m.fileName || "download_file";
-      a.click();
-      return;
-    }
-    setLoading(true);
-    try {
-      let dataUrl = mediaSrc;
-      if (!dataUrl && m.hasChunks) {
-        let base64Data = "";
-        if (m.chunkCount) {
-          const chunkPromises = [];
-          for (let i = 0; i < m.chunkCount; i++) chunkPromises.push(getDoc(doc(db2, "artifacts", appId2, "public", "data", "chats", chatId, "messages", m.id, "chunks", `${i}`)));
-          const chunkDocs = await Promise.all(chunkPromises);
-          chunkDocs.forEach((d) => {
-            if (d.exists()) base64Data += d.data().data;
-          });
-        } else {
-          const snap = await getDocs(query(collection(db2, "artifacts", appId2, "public", "data", "chats", chatId, "messages", m.id, "chunks"), orderBy("index", "asc")));
-          snap.forEach((d) => base64Data += d.data().data);
-        }
-        if (base64Data) {
-          const mimeType = m.mimeType || "application/octet-stream";
-          const byteCharacters = atob(base64Data);
-          const byteNumbers = new Array(byteCharacters.length);
-          for (let i = 0; i < byteCharacters.length; i++) byteNumbers[i] = byteCharacters.charCodeAt(i);
-          const blob = new Blob([new Uint8Array(byteNumbers)], { type: mimeType });
-          dataUrl = URL.createObjectURL(blob);
-        }
-      } else if (!dataUrl) {
-        dataUrl = m.content;
-      }
-      if (dataUrl) {
-        const a = document.createElement("a");
-        a.href = dataUrl;
-        a.download = m.fileName || "download_file";
-        a.click();
-      }
-    } catch (e) {
-      console.error("Download failed", e);
-    } finally {
-      setLoading(false);
-    }
+    const a = document.createElement("a");
+    a.href = mediaSrc;
+    a.download = m.fileName || "download_file";
+    a.click();
   };
   const handleStickerClick = (e) => {
     e.stopPropagation();
@@ -2361,8 +2190,8 @@ const MessageItem = React.memo(({ m, user, sender, starred, onStar, notify, isGr
     }
   };
   const readCount = (m.readBy?.length || 1) - 1;
-  const finalSrc = mediaSrc || m.preview;
-  const isShowingPreview = loading || isInvalidBlob || finalSrc === m.preview;
+  const finalSrc = mediaSrc || (m.type === "image" ? m.preview : null);
+  const isShowingPreview = loading || !mediaSrc;
   const handleBubbleClick = (e) => {
     e.stopPropagation();
     setShowMenu(!showMenu);
@@ -2433,20 +2262,10 @@ const MessageItem = React.memo(({ m, user, sender, starred, onStar, notify, isGr
           /* @__PURE__ */ jsx("img", { src: m.content || "", className: "w-32 h-32 object-contain drop-shadow-sm hover:scale-105 transition-transform" }),
           m.audio && /* @__PURE__ */ jsx("div", { className: "absolute bottom-0 right-0 bg-black/20 text-white rounded-full p-1", children: /* @__PURE__ */ jsx(Volume2, { className: "w-3 h-3" }) })
         ] }),
-        (m.type === "image" || m.type === "video") && /* @__PURE__ */ jsxs("div", { className: "relative", children: [
-          isShowingPreview && !finalSrc ? /* @__PURE__ */ jsxs("div", { className: "p-4 bg-gray-100 rounded-xl flex flex-col items-center justify-center gap-2 min-w-[150px] min-h-[100px] border border-gray-200", children: [
-            /* @__PURE__ */ jsx(Loader2, { className: "animate-spin w-8 h-8 text-green-500" }),
-            /* @__PURE__ */ jsx("span", { className: "text-[10px] text-gray-500 font-bold", children: m.type === "video" ? "\u52D5\u753B\u3092\u53D7\u4FE1\u4E2D..." : "\u753B\u50CF\u3092\u53D7\u4FE1\u4E2D..." })
-          ] }) : /* @__PURE__ */ jsxs("div", { className: "relative", children: [
-            m.type === "video" ? /* @__PURE__ */ jsx("video", { src: finalSrc || "", className: `max-w-full rounded-xl border border-white/50 shadow-md bg-black ${showMenu ? "brightness-50 transition-all" : ""}`, controls: true, playsInline: true, preload: "metadata" }) : /* @__PURE__ */ jsx("img", { src: finalSrc || "", className: `max-w-full rounded-xl border border-white/50 shadow-md ${showMenu ? "brightness-50 transition-all" : ""} ${isShowingPreview ? "opacity-80 blur-[1px]" : ""}`, loading: "lazy" }),
-            m.type === "video" && !isShowingPreview && !finalSrc && /* @__PURE__ */ jsx("div", { className: "absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none", children: /* @__PURE__ */ jsx("div", { className: "bg-black/30 rounded-full p-2 backdrop-blur-sm", children: /* @__PURE__ */ jsx(Play, { className: "w-8 h-8 text-white fill-white opacity-90" }) }) }),
-            isShowingPreview && /* @__PURE__ */ jsxs("div", { className: "absolute bottom-2 right-2 bg-black/60 text-white text-[9px] px-2 py-0.5 rounded-full backdrop-blur-md flex items-center gap-1", children: [
-              /* @__PURE__ */ jsx(Loader2, { className: "w-3 h-3 animate-spin" }),
-              " ",
-              isInvalidBlob ? "\u9001\u4FE1\u4E2D..." : "\u53D7\u4FE1\u4E2D..."
-            ] })
-          ] }),
-          isMe && m.isUploading && /* @__PURE__ */ jsx("div", { className: "absolute bottom-2 right-2 bg-black/50 text-white text-[9px] px-2 py-0.5 rounded-full backdrop-blur-sm", children: "\u9001\u4FE1\u4E2D..." })
+        m.type === "video" && jsx(ChatVideo, { message: m, media, isMe, dim: showMenu }),
+        m.type === "image" && jsxs("div", { className: "relative", children: [
+          finalSrc ? jsx("img", { src: finalSrc, className: `max-w-full rounded-xl border border-white/50 shadow-md ${showMenu ? "brightness-50 transition-all" : ""} ${isShowingPreview ? "opacity-80 blur-[1px]" : ""}`, loading: "lazy" }) : jsx("div", { className: "min-w-[150px] min-h-[100px] bg-gray-100 rounded-xl" }),
+          isShowingPreview && jsx("div", { className: "absolute bottom-2 right-2 bg-black/60 text-white text-[9px] px-2 py-0.5 rounded-full", children: media.error ? jsx("button", { onClick: media.retry, children: "再読み込み" }) : isMe && m.isUploading ? "送信中..." : "受信中..." })
         ] }),
         m.type === "audio" && /* @__PURE__ */ jsx("div", { className: "flex items-center gap-2 py-1 px-1", children: loading ? /* @__PURE__ */ jsx(Loader2, { className: "animate-spin w-4 h-4 text-gray-400" }) : /* @__PURE__ */ jsx("audio", { src: mediaSrc || "", controls: true, className: "h-8 max-w-[200px]" }) }),
         m.type === "file" && /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-3 p-2 min-w-[200px]", children: [
@@ -2492,7 +2311,7 @@ const MessageItem = React.memo(({ m, user, sender, starred, onStar, notify, isGr
             "\u30EA\u30D7\u30E9\u30A4"
           ] }),
           jsx(MessageActions, { message: m, starred, toggle: onStar, close: () => setShowMenu(false), notify }),
-          (m.type === "image" || m.type === "video") && /* @__PURE__ */ jsxs("button", { onClick: (e) => {
+          finalSrc && (m.type === "image" || m.type === "video") && /* @__PURE__ */ jsxs("button", { onClick: (e) => {
             e.stopPropagation();
             onPreview(finalSrc, m.type);
             setShowMenu(false);
@@ -2500,7 +2319,7 @@ const MessageItem = React.memo(({ m, user, sender, starred, onStar, notify, isGr
             /* @__PURE__ */ jsx(Maximize, { className: "w-4 h-4" }),
             "\u62E1\u5927\u8868\u793A"
           ] }),
-          m.type === "file" && /* @__PURE__ */ jsxs("button", { onClick: (e) => {
+          (m.type === "file" || (m.type === "video" && mediaSrc)) && /* @__PURE__ */ jsxs("button", { onClick: (e) => {
             e.stopPropagation();
             handleDownload();
             setShowMenu(false);
@@ -4893,6 +4712,7 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
       showNotification("\u9332\u97F3\u3092\u30AD\u30E3\u30F3\u30BB\u30EB\u3057\u307E\u3057\u305F");
     }
   };
+  const lastVideo = useRef(null);
   const sendMessage = async (content, type = "text", additionalData = {}, file = null) => {
     if (profile?.isBanned) return showNotification("\u30A2\u30AB\u30A6\u30F3\u30C8\u304C\u5229\u7528\u505C\u6B62\u3055\u308C\u3066\u3044\u307E\u3059 \u{1F6AB}");
     if ((!String(content || "").trim() && !file && type === "text") || isUploading || sendingRef.current) return;
@@ -4902,11 +4722,12 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
     const currentReply = replyTo;
     setReplyTo(null);
     setStickerMenuOpen(false);
+    let pendingVideo = null;
     try {
       const msgCol = collection(db2, "artifacts", appId2, "public", "data", "chats", activeChatId, "messages");
       const newMsgRef = doc(msgCol);
-      let localBlobUrl = null;
-      let storedContent = content;
+      const attachment = file && ["image", "video", "audio", "file"].includes(type);
+      const storedContent = attachment ? "" : content;
       let previewData = null;
       const replyData = currentReply ? { replyTo: { id: currentReply.id, content: currentReply.content, senderName: allUsers.find((u) => u.uid === currentReply.senderId)?.name || "Unknown", type: currentReply.type } } : {};
       const fileData = file ? { fileName: file.name, fileSize: file.size, mimeType: file.type } : {};
@@ -4922,13 +4743,13 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
           }
         });
       }
-      if (file && ["image", "video", "audio", "file"].includes(type)) {
-        localBlobUrl = URL.createObjectURL(file);
-        storedContent = localBlobUrl;
+      if (attachment) {
+        if (type === "video") lastVideo.current = { id: newMsgRef.id, file };
         if (["image", "video"].includes(type)) {
           previewData = await generateThumbnail(file);
         }
         await setDoc(newMsgRef, { senderId: user.uid, content: storedContent, type, preview: previewData, ...additionalData, ...replyData, ...fileData, hasChunks: false, chunkCount: 0, isUploading: true, createdAt: serverTimestamp(), readBy: [user.uid] });
+        if (type === "video") pendingVideo = newMsgRef;
         await updateDoc(doc(db2, "artifacts", appId2, "public", "data", "chats", activeChatId), updateData);
         pushNotify(user, { kind: "message", chatId: activeChatId });
         setPlusMenuOpen(false);
@@ -4938,7 +4759,9 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
         }, 100);
       }
       let hasChunks = false, chunkCount = 0;
-      if (file && file.size > CHUNK_SIZE) {
+      // Keep enough space for the preview and metadata in Firestore's 1 MiB document.
+      const inlineBytes = file ? 4 * Math.ceil(file.size / 3) + (previewData?.length || 0) : 0;
+      if (file && (file.size > CHUNK_SIZE || inlineBytes > 1000000)) {
         hasChunks = true;
         chunkCount = Math.ceil(file.size / CHUNK_SIZE);
         const CONCURRENCY = 5;
@@ -4972,16 +4795,15 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
         }
         await Promise.all(executing);
         await updateDoc(newMsgRef, { hasChunks: true, chunkCount, isUploading: false });
-      } else if (!hasChunks) {
-        if (localBlobUrl && file) {
-          const reader = new FileReader();
-          reader.readAsDataURL(file);
-          await new Promise((resolve) => {
-            reader.onload = async (e) => {
-              await updateDoc(newMsgRef, { content: e.target.result, isUploading: false });
-              resolve(null);
-            };
+      } else {
+        if (attachment) {
+          const dataUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file);
           });
+          await updateDoc(newMsgRef, { content: dataUrl, isUploading: false });
         } else {
           if (typeof content === "object" && content !== null && type === "sticker") {
             const stickerContent = content.image || content;
@@ -5001,6 +4823,10 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
         }
       }
     } catch (e) {
+      if (pendingVideo) {
+        lastVideo.current = null;
+        await updateDoc(pendingVideo, { isUploading: false, uploadFailed: true }).catch(() => {});
+      }
       console.error(e);
       showNotification("\u9001\u4FE1\u306B\u5931\u6557\u3057\u307E\u3057\u305F");
     } finally {
@@ -5292,7 +5118,7 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
       ] }) }),
       messages.filter((m) => !(profile?.blockedUsers || []).includes(m.senderId)).map((m) => {
         const sender = allUsers.find((u) => u.uid === m.senderId) || (m.isBot ? { uid: m.senderId, name: m.senderName || "外部連携", avatar: m.senderAvatar || "", isBot: true } : void 0);
-        return jsx("div", { id: `chat-message-${m.id}`, children: jsx(MessageItem, { m, user, sender, starred: favorites.ids.includes(m.id), onStar: favorites.toggle, notify: showNotification, isGroup, db: db2, appId: appId2, chatId: activeChatId, addFriendById, onEdit: handleEditMessage, onDelete: handleDeleteMessage, onPreview: handlePreviewMedia, onReply: setReplyTo, onReaction: handleReaction, allUsers, onStickerClick, onShowProfile: (u) => { if (!u?.isBot) setViewProfile(u); }, onJoinCall: handleJoinCall }) }, m.id);
+        return jsx("div", { id: `chat-message-${m.id}`, children: jsx(MessageItem, { m, lastVideo, user, sender, starred: favorites.ids.includes(m.id), onStar: favorites.toggle, notify: showNotification, isGroup, db: db2, appId: appId2, chatId: activeChatId, addFriendById, onEdit: handleEditMessage, onDelete: handleDeleteMessage, onPreview: handlePreviewMedia, onReply: setReplyTo, onReaction: handleReaction, allUsers, onStickerClick, onShowProfile: (u) => { if (!u?.isBot) setViewProfile(u); }, onJoinCall: handleJoinCall }) }, m.id);
       }),
       /* @__PURE__ */ jsx("div", { ref: scrollRef, className: "h-2 w-full" })
     ] }),

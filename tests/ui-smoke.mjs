@@ -38,10 +38,13 @@ render();
 window.refreshFixture = render;
 `;
 const mock = `
+const clipTest = new URLSearchParams(location.search).has('clip');
+const clip = () => JSON.parse(sessionStorage.getItem('clip') || 'null');
 const snapshot = path => ({
   docs: path.endsWith('/messages') ? [
     { id:'first',data:()=>({type:'text',senderId:'me',content:'集合は午後です',createdAt:new Date(2026,11,12,10).getTime(),readBy:['me']}) },
     { id:'second',data:()=>({type:'text',senderId:'friend',content:'https://youtu.be/abc',createdAt:new Date(2026,11,11,10).getTime(),readBy:['me']}) },
+    ...(clipTest && clip() ? [{id:'clip',data:clip}] : []),
     ...(window.moreMessages || [])
   ] : [], data:()=>({}), exists:()=>false, docChanges:()=>[], forEach:()=>{}
 });
@@ -49,8 +52,9 @@ const path = (...args) => args.join('/');
 const pass = x=>x;
 module.exports = new Proxy({
   initializeApp:()=>({}), getAuth:()=>({}), getFirestore:()=>({}),
-  collection:path, doc:path, query:pass, increment:pass, serverTimestamp:Date.now,
+  collection:path, doc:(...args)=>clipTest && args.length===1 ? {id:'clip'} : path(...args), query:pass, increment:pass, serverTimestamp:Date.now,
   where:pass, orderBy:pass, limitToLast:pass, arrayUnion:pass, onSnapshot:(ref,cb)=>{
+    if(clipTest && ref.endsWith('/messages')) window.refreshClip=()=>cb(snapshot(ref));
     if(ref.endsWith('/messages')) window.appendMessages=n=>{
       const start=window.moreMessages?.length || 0;
       window.moreMessages=[...(window.moreMessages || []),...Array.from({length:n},(_,i)=>({
@@ -60,8 +64,33 @@ module.exports = new Proxy({
     };
     cb(snapshot(ref));return ()=>{};
   },
-  getDocs:async ref=>snapshot(ref), getDoc:async ref=>snapshot(ref), updateDoc:async()=>{},
-  setDoc:async (ref,msg)=>window.writes.push(msg), addDoc:async(ref,msg)=>window.writes.push(msg),
+  getDocs:async ref=>{
+    if (clipTest && ref.endsWith('/clip/chunks')) {
+      const docs = Object.keys(sessionStorage).filter(k=>k.startsWith(ref+'/')).sort()
+        .map(k=>({data:()=>JSON.parse(sessionStorage.getItem(k))}));
+      return {docs};
+    }
+    return snapshot(ref);
+  },
+  getDoc:async ref=>{
+    if (!clipTest || !ref.includes('/clip/chunks/')) return snapshot(ref);
+    const record = JSON.parse(sessionStorage.getItem(ref));
+    if(window.denyRead) throw Object.assign(new Error("denied"),{code:"permission-denied"});
+    return {exists:()=>!!record, data:()=>record};
+  },
+  updateDoc:async(ref,patch)=>{
+    if (clipTest && ref.id==='clip') {
+      sessionStorage.setItem('clip',JSON.stringify({...clip(),...patch}));
+      window.refreshClip();
+    }
+  },
+  setDoc:async (ref,msg)=>{
+    if (clipTest && ref.id==='clip') {
+      sessionStorage.setItem('clip',JSON.stringify(msg));
+      window.refreshClip();
+    } else if(clipTest && String(ref).includes('/clip/chunks/')) sessionStorage.setItem(ref,JSON.stringify(msg));
+    else window.writes.push(msg);
+  }, addDoc:async(ref,msg)=>window.writes.push(msg),
   writeBatch:()=>{let msg,update;return {set:(ref,data)=>{msg=data},update:(ref,data)=>{update=data},commit:async()=>{
     if(window.failNext){window.failNext=false;throw Error('offline')}
     window.writes.push({msg,update});
@@ -253,6 +282,8 @@ try {
   await input.press("Enter");
   await page.waitForFunction(()=>writes.length===1);
   assert.equal(await input.inputValue(),"");
+  // Let the send handler's 100 ms scroll-to-bottom finish before simulating a user scrolling up.
+  await page.waitForTimeout(150);
   await page.evaluate(()=>window.appendMessages(38));
   const scroller=page.locator("#chat-message-first").locator("..");
   await scroller.evaluate(el=>el.scrollTop=80);
@@ -264,12 +295,77 @@ try {
   await button("最新のメッセージへ").waitFor({state:"hidden"});
   console.log("PASS favorites, date and sender filters, forwarding confirmation, reading position");
   console.log("PASS chat menu, drafts, IME, search and jump, links, templates and send");
+  // A valid MP4 "free" box forces three real document writes without a large fixture.
+  const small = readFileSync("tests/clip.mp4");
+  const padding = Buffer.alloc(1500000);
+  padding.writeUInt32BE(padding.length);
+  padding.write("free",4);
+  const large = Buffer.concat([small,padding]);
+  const upload = async buffer => {
+    await button("トークメニュー").click();
+    await page.locator('input[accept="video/*"]').setInputFiles({name:"clip.mp4",mimeType:"video/mp4",buffer});
+    await page.waitForFunction(size=>{
+      const m=JSON.parse(sessionStorage.getItem("clip"));
+      return m?.fileSize===size && !m.isUploading;
+    },buffer.length,{timeout:10000});
+  };
+  const playClip = async () => {
+    const video = page.locator("#chat-message-clip video");
+    await video.waitFor({timeout:6000});
+    await video.evaluate(async v=>{ v.muted=true; await v.play(); });
+    await page.waitForFunction(()=>{
+      const v=document.querySelector("#chat-message-clip video");
+      return v?.videoWidth===128 && v.duration>1 && v.currentTime>0.1;
+    },null,{timeout:5000});
+    await video.evaluate(v=>v.pause());
+    await fits();
+  };
+  await visit("mode=chat&clip=1");
+  await upload(large);
+  await playClip();
+  const sent=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("clip")));
+  assert.equal(sent.chunkCount,3);
+  assert.equal(sent.content,"");
+  assert.ok(sent.preview.startsWith("data:image/"));
+  await page.reload();
+  await playClip();
+  await shot("sent-video");
+  await page.evaluate(()=>{
+    const m=JSON.parse(sessionStorage.getItem("clip"));
+    sessionStorage.setItem("clip",JSON.stringify({...m,content:"blob:http://localhost/expired"}));
+  });
+  await page.reload();
+  await playClip();
+  await page.evaluate(()=>{
+    const m=JSON.parse(sessionStorage.getItem("clip"));
+    sessionStorage.setItem("clip",JSON.stringify({...m,senderId:"friend"}));
+  });
+  await page.reload();
+  await playClip();
+  await page.addInitScript(()=>{if (sessionStorage.failOnce) {window.denyRead=true; delete sessionStorage.failOnce;}});
+  await page.evaluate(()=>{sessionStorage.failOnce="1";});
+  await page.reload();
+  await page.getByText("動画を読み込めませんでした").waitFor({timeout:5000});
+  await page.evaluate(()=>{window.denyRead=false;});
+  await button("再読み込み").click();
+  await playClip();
+  await page.evaluate(()=>{
+    const m=JSON.parse(sessionStorage.getItem("clip"));
+    sessionStorage.setItem("clip",JSON.stringify({...m,senderId:"me",isUploading:true,hasChunks:false,chunkCount:0}));
+  });
+  await page.reload();
+  await button("保存済みの動画を確認").click();
+  await playClip();
+  await upload(small);
+  await page.reload();
+  await playClip();
+  console.log("PASS sent MP4 playback, reopen, legacy blob URL, received video, retry, inline video");
   for(const mode of ["call","group"]){
     await visit("mode="+mode);
     if(mode === "call") {
       await page.waitForFunction(()=>window.localPeer?.connectionState==="connected",null,{timeout:15000});
       await page.evaluate(()=>window.refreshFixture());
-      await page.waitForFunction(()=>document.querySelector("video[data-call-remote]")?.videoWidth>0);
+      await page.waitForFunction(()=>document.querySelector("video[data-call-remote]")?.videoWidth>0,null,{timeout:15000});
       for (const width of [320,360,430,1024]) {
         await page.setViewportSize({width,height:740});
         await button("画面共有").click({trial:true});
@@ -314,7 +410,7 @@ try {
     await page.getByLabel("相手の音量").fill("35");
     await page.waitForFunction(()=>document.querySelector("audio[data-call-remote]")?.volume===0.35);
     await fits(); await shot(mode);
-    await page.reload();
+    await page.reload({waitUntil:"domcontentloaded"});
     await button("通話の便利機能").click();
     assert.match(await page.getByLabel("通話メモ").inputValue(),/^通話のメモ/);
     await button("通話の便利機能を閉じる").click();
