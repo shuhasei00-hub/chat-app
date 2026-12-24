@@ -574,6 +574,10 @@ const handleGuestLogin = async () => {
     ] })
   ] }) }) });
 };
+// 映像の送受信口。音声通話でも最初から用意しておくと、再接続なしでビデオに切り替えられる。
+const videoTransceiver = (pc) => pc?.getTransceivers().find((t) => t.receiver.track.kind === "video");
+const CAMERA_CONSTRAINTS = { facingMode: "user", width: { ideal: 640, max: 1280 }, height: { ideal: 360, max: 720 }, frameRate: { ideal: 24, max: 30 } };
+
 const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCallerProp, isVideoEnabled = true, activeEffect, backgroundUrl, effects = [] }) => {
   const [remoteStream, setRemoteStream] = useState(null);
   const [hasRemoteVideoTrack, setHasRemoteVideoTrack] = useState(false);
@@ -582,6 +586,10 @@ const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCa
   const [callError, setCallError] = useState(null);
   const [needsRemotePlay, setNeedsRemotePlay] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [videoMode, setVideoMode] = useState(isVideoEnabled);
+  const [remoteVideoFlag, setRemoteVideoFlag] = useState(null);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [cameraError, setCameraError] = useState("");
   const screenStreamRef = useRef(null);
   const cameraStreamRef = useRef(null);
   const videoDevicesRef = useRef([]);
@@ -727,21 +735,16 @@ const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCa
     let videoFailed = false;
     const audioEl = remoteAudioRef.current;
     const videoEl = remoteVideoRef.current;
-    const hasVideoTrack = hasRemoteVideoTrackRef.current || !!videoEl?.srcObject?.getVideoTracks?.().some((track) => track.readyState === "live");
-    if (audioEl) {
+    if (audioEl?.srcObject) {
       audioEl.muted = false;
-      if (hasVideoTrack) {
-        audioEl.pause();
-      } else {
-        try {
-          await audioEl.play();
-        } catch {
-          audioFailed = true;
-        }
+      try {
+        await audioEl.play();
+      } catch {
+        audioFailed = true;
       }
     }
     if (videoEl) {
-      videoEl.muted = false;
+      videoEl.muted = true;
       try {
         await videoEl.play();
       } catch {
@@ -802,24 +805,17 @@ const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCa
         }
       };
       pc.ontrack = async (event) => {
-        const directStream = event.streams?.[0];
-        const stream = directStream || remoteStreamRef.current;
-        if (!directStream && event.track) {
-          const exists = stream.getTracks().some((track) => track.id === event.track.id);
-          if (!exists) stream.addTrack(event.track);
+        const stream = remoteStreamRef.current;
+        const track = event.track;
+        if (!stream.getTracks().some((t) => t.id === track.id)) stream.addTrack(track);
+        if (track.kind === "video") {
+          hasRemoteVideoTrackRef.current = true;
+          setHasRemoteVideoTrack(true);
+          if (remoteVideoRef.current) remoteVideoRef.current.srcObject = stream;
+        } else if (remoteAudioRef.current) {
+          remoteAudioRef.current.srcObject = new MediaStream(stream.getAudioTracks());
         }
-        const hasLiveVideo = stream.getVideoTracks().some((track) => track.readyState === "live");
-        hasRemoteVideoTrackRef.current = hasLiveVideo;
-        setHasRemoteVideoTrack(hasLiveVideo);
         setRemoteStream(stream);
-        if (remoteAudioRef.current) {
-          remoteAudioRef.current.srcObject = stream;
-          remoteAudioRef.current.muted = false;
-          remoteAudioRef.current.play?.().catch(() => {});
-        }
-        if (remoteVideoRef.current) {
-          remoteVideoRef.current.srcObject = stream;
-        }
         await tryPlayRemoteMedia();
       };
       pc.onicecandidate = async (event) => {
@@ -891,6 +887,9 @@ const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCa
           }
         }
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+        if (isCaller && stream.getVideoTracks().length === 0) {
+          pc.addTransceiver("video", { direction: "sendrecv", streams: [stream] });
+        }
         setTimeout(() => {
           setSenderVideoParams();
         }, 0);
@@ -904,6 +903,8 @@ const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCa
         if (!pcRef.current) return;
         const data = snap.data();
         if (!data || data.sessionId !== sessionId) return;
+        const peerKey = Object.keys(data).find((k) => k.startsWith("video_") && k !== `video_${user.uid}`);
+        if (peerKey) setRemoteVideoFlag(data[peerKey] === sessionId);
         try {
           if (isCaller) {
             if (!pc.currentRemoteDescription && data.answerSdp) {
@@ -914,6 +915,12 @@ const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCa
             if (!pc.currentRemoteDescription && data.offerSdp) {
               await pc.setRemoteDescription(new RTCSessionDescription({ type: "offer", sdp: data.offerSdp }));
               await flushPendingCandidates(pc);
+              const video = videoTransceiver(pc);
+              if (video) {
+                video.direction = "sendrecv";
+                const track = localStreamRef.current?.getVideoTracks()[0];
+                if (track && !video.sender.track) await video.sender.replaceTrack(track);
+              }
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
               await setDoc(
@@ -922,6 +929,7 @@ const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCa
                   sessionId,
                   answerSdp: answer.sdp,
                   answererId: user.uid,
+                  [`video_${user.uid}`]: localStreamRef.current?.getVideoTracks().length ? sessionId : "",
                   updatedAt: serverTimestamp()
                 },
                 { merge: true }
@@ -953,10 +961,7 @@ const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCa
       unsubscribersRef.current.push(unsubCandidates);
       if (isCaller) {
         try {
-          const offer = await pc.createOffer({
-            offerToReceiveAudio: true,
-            offerToReceiveVideo: !!isVideoEnabled
-          });
+          const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
           await setDoc(
             signalingRef,
@@ -965,6 +970,7 @@ const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCa
               callerId: callData?.callerId || user.uid,
               offerSdp: offer.sdp,
               offererId: user.uid,
+              [`video_${user.uid}`]: localStreamRef.current?.getVideoTracks().length ? sessionId : "",
               updatedAt: serverTimestamp()
             },
             { merge: true }
@@ -983,21 +989,21 @@ const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCa
       startedRef.current = false;
     };
   }, [chatId, user?.uid, isCaller, callData?.callerId, isVideoEnabled, sessionId, cleanup, safeEndCall, tryPlayRemoteMedia]);
+  const hasRemoteVideo = hasRemoteVideoTrack && (remoteVideoFlag ?? isVideoEnabled);
+  // video 要素は表示するときに作られるので、その後で映像をつなぐ
   useEffect(() => {
-    if (remoteStream && remoteAudioRef.current) {
-      remoteAudioRef.current.srcObject = remoteStream;
-    }
-    if (remoteStream && remoteVideoRef.current) {
-      remoteVideoRef.current.srcObject = remoteStream;
-    }
-    const hasLiveVideo = remoteStream?.getVideoTracks?.().some((track) => track.readyState === "live") || false;
-    hasRemoteVideoTrackRef.current = hasLiveVideo;
-    setHasRemoteVideoTrack(hasLiveVideo);
-    if (remoteStream) {
+    if (hasRemoteVideo && remoteVideoRef.current) {
+      remoteVideoRef.current.srcObject = remoteStreamRef.current;
       tryPlayRemoteMedia();
     }
-  }, [remoteStream, tryPlayRemoteMedia]);
-  const hasRemoteVideo = hasRemoteVideoTrack || remoteStream?.getVideoTracks?.().some((track) => track.readyState === "live");
+  }, [hasRemoteVideo, tryPlayRemoteMedia]);
+  useEffect(() => {
+    if (videoMode && localVideoRef.current && localStreamRef.current) {
+      localVideoRef.current.srcObject = localStreamRef.current;
+      localVideoRef.current.muted = true;
+      localVideoRef.current.play?.().catch(() => {});
+    }
+  }, [videoMode]);
   const resumeRemotePlayback = async () => {
     await tryPlayRemoteMedia();
   };
@@ -1010,7 +1016,38 @@ const VideoCallView = ({ user, chatId, room, callData, onEndCall, isCaller: isCa
     });
     setIsMuted(shouldMute);
   };
+  const startCamera = async () => {
+    const stream = localStreamRef.current;
+    if (!stream || cameraBusy) return;
+    setCameraBusy(true);
+    setCameraError("");
+    try {
+      const camStream = await navigator.mediaDevices.getUserMedia({ video: CAMERA_CONSTRAINTS, audio: false });
+      const track = camStream.getVideoTracks()[0];
+      if (localStreamRef.current !== stream) { track.stop(); return; }
+      stream.addTrack(track);
+      const video = videoTransceiver(pcRef.current);
+      if (video) await video.sender.replaceTrack(track);
+      await setSenderVideoParams();
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      videoDevicesRef.current = devices.filter((d) => d.kind === "videoinput");
+      activeVideoDeviceIdRef.current = track.getSettings?.().deviceId || null;
+      setIsVideoOff(false);
+      setVideoMode(true);
+      await setDoc(
+        doc(db, "artifacts", appId, "public", "data", "chats", chatId, "call_signaling", "session"),
+        { sessionId, [`video_${user.uid}`]: sessionId },
+        { merge: true }
+      );
+    } catch (e) {
+      console.warn("startCamera failed:", e);
+      setCameraError(getMediaErrorMessage(e));
+    } finally {
+      setCameraBusy(false);
+    }
+  };
   const toggleVideo = () => {
+    if (!videoMode) { startCamera(); return; }
     const stream = localStreamRef.current;
     if (!stream) return;
     const shouldDisableVideo = !isVideoOff;
@@ -1024,8 +1061,8 @@ const setSenderVideoParams = async () => {
   try {
     const pc = pcRef.current;
     if (!pc) return;
-    const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
-    if (!sender) return;
+    const sender = videoTransceiver(pc)?.sender;
+    if (!sender?.track) return;
     const params = sender.getParameters();
     if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
     // A slightly higher ceiling improves perceived sending speed/quality when bandwidth allows.
@@ -1040,7 +1077,7 @@ const replaceVideoTrack = async (newTrack) => {
   const pc = pcRef.current;
   const stream = localStreamRef.current;
   if (!pc || !stream || !newTrack) return;
-  const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
+  const sender = videoTransceiver(pc)?.sender;
   if (!sender) return;
 
   const oldTracks = stream.getVideoTracks();
@@ -1068,7 +1105,7 @@ const replaceVideoTrack = async (newTrack) => {
 };
 
 const switchCamera = async () => {
-  if (!isVideoEnabled || isVideoOff || isScreenSharing) return;
+  if (!videoMode || isVideoOff || isScreenSharing) return;
   try {
     let devices = videoDevicesRef.current;
     if (!devices || devices.length === 0) {
@@ -1110,7 +1147,7 @@ const stopScreenShare = async () => {
       await stopScreenAudio(s);
       try { s.getTracks().forEach((t) => t.stop()); } catch { }
     }
-    if (!isVideoEnabled || !localStreamRef.current) return;
+    if (!videoMode || !localStreamRef.current) return;
     const deviceId = activeVideoDeviceIdRef.current;
     const camStream = await navigator.mediaDevices.getUserMedia({
       video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 640, max: 1280 }, height: { ideal: 360, max: 720 }, frameRate: { ideal: 24, max: 30 } } : { facingMode: "user", width: { ideal: 640, max: 1280 }, height: { ideal: 360, max: 720 }, frameRate: { ideal: 24, max: 30 } },
@@ -1125,7 +1162,7 @@ const stopScreenShare = async () => {
 };
 
 const toggleScreenShare = async () => {
-  if (!isVideoEnabled || (isVideoOff && !isScreenSharing)) return;
+  if (!videoMode || (isVideoOff && !isScreenSharing)) return;
   if (isScreenSharing) {
     await stopScreenShare();
     return;
@@ -1160,16 +1197,17 @@ const toggleScreenShare = async () => {
       /* @__PURE__ */ jsx("audio", { "data-call-remote": true, ref: remoteAudioRef, autoPlay: true, playsInline: true, className: "hidden" }),
       remoteStream && hasRemoteVideo ? /* @__PURE__ */ jsx("video", { "data-call-remote": true, ref: remoteVideoRef, autoPlay: true, playsInline: true, className: "w-full h-full object-cover" }) : /* @__PURE__ */ jsxs("div", { className: "text-white flex flex-col items-center gap-4", children: [
         /* @__PURE__ */ jsx("div", { className: "w-20 h-20 rounded-full bg-gray-700 flex items-center justify-center animate-pulse", children: /* @__PURE__ */ jsx(User, { className: "w-10 h-10" }) }),
-        /* @__PURE__ */ jsx("p", { className: "font-bold text-lg drop-shadow-md", children: remoteStream ? isVideoEnabled ? "\u30D3\u30C7\u30AA\u3092\u53D7\u4FE1\u4E2D..." : "\u97F3\u58F0\u901A\u8A71\u4E2D..." : "\u63A5\u7D9A\u4E2D..." })
+        /* @__PURE__ */ jsx("p", { className: "font-bold text-lg drop-shadow-md", children: remoteStream ? videoMode ? "\u30D3\u30C7\u30AA\u3092\u53D7\u4FE1\u4E2D..." : "\u97F3\u58F0\u901A\u8A71\u4E2D..." : "\u63A5\u7D9A\u4E2D..." })
       ] }),
+      cameraError && /* @__PURE__ */ jsx("p", { role: "alert", className: "absolute bottom-4 left-4 right-4 z-10 bg-white/95 text-red-600 text-xs font-bold text-center px-4 py-2 rounded-xl", children: cameraError }),
       needsRemotePlay && /* @__PURE__ */ jsxs("button", { onClick: resumeRemotePlayback, className: "absolute top-4 left-1/2 -translate-x-1/2 bg-white/90 text-gray-800 text-xs font-bold px-4 py-2 rounded-full shadow-lg", children: [
         /* @__PURE__ */ jsx(Volume2, { className: "w-4 h-4 inline mr-1" }),
         "\u97F3\u58F0\u3092\u518D\u751F"
             ] }),
-      /* @__PURE__ */ isVideoEnabled && jsx("button", { "aria-label": "\u30ab\u30e1\u30e9\u5207\u66ff", "data-call-camera": true, onClick: switchCamera, disabled: !isVideoEnabled || isVideoOff || isScreenSharing, className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!isVideoEnabled || isVideoOff || isScreenSharing ? "bg-gray-700/50 text-white/50" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: /* @__PURE__ */ jsx(RefreshCcw, { className: "w-6 h-6" }) }),
-      /* @__PURE__ */ isVideoEnabled && jsx("button", { "aria-label": "\u753b\u9762\u5171\u6709", "data-call-screen": true, onClick: toggleScreenShare, disabled: !isVideoEnabled || (isVideoOff && !isScreenSharing), className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!isVideoEnabled || isVideoOff ? "bg-gray-700/50 text-white/50" : isScreenSharing ? "bg-green-500 text-white hover:bg-green-600" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isScreenSharing ? /* @__PURE__ */ jsx(ScreenShareOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(ScreenShare, { className: "w-6 h-6" }) }),
-      isVideoEnabled && /* @__PURE__ */ jsxs("div", { className: "absolute top-4 right-4 w-32 h-48 bg-black rounded-xl overflow-hidden border-2 border-white shadow-lg transition-all", children: [
-        /* @__PURE__ */ jsx("video", { ref: localVideoRef, autoPlay: true, playsInline: true, muted: true, className: "w-full h-full object-cover transform scale-x-[-1]", style: { filter: getFilterStyle(activeEffect) } }),
+      /* @__PURE__ */ videoMode && jsx("button", { "aria-label": "\u30ab\u30e1\u30e9\u5207\u66ff", "data-call-camera": true, onClick: switchCamera, disabled: !videoMode || isVideoOff || isScreenSharing, className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!videoMode || isVideoOff || isScreenSharing ? "bg-gray-700/50 text-white/50" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: /* @__PURE__ */ jsx(RefreshCcw, { className: "w-6 h-6" }) }),
+      /* @__PURE__ */ videoMode && jsx("button", { "aria-label": "\u753b\u9762\u5171\u6709", "data-call-screen": true, onClick: toggleScreenShare, disabled: !videoMode || (isVideoOff && !isScreenSharing), className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!videoMode || isVideoOff ? "bg-gray-700/50 text-white/50" : isScreenSharing ? "bg-green-500 text-white hover:bg-green-600" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isScreenSharing ? /* @__PURE__ */ jsx(ScreenShareOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(ScreenShare, { className: "w-6 h-6" }) }),
+      videoMode && /* @__PURE__ */ jsxs("div", { className: "absolute top-4 right-4 w-32 h-48 bg-black rounded-xl overflow-hidden border-2 border-white shadow-lg transition-all", children: [
+        /* @__PURE__ */ jsx("video", { ref: localVideoRef, autoPlay: true, playsInline: true, muted: true, className: "w-full h-full object-cover", style: { filter: getFilterStyle(activeEffect) } }),
         activeEffect && activeEffect !== "Normal" && /* @__PURE__ */ jsx("div", { className: "absolute bottom-1 left-1 bg-black/50 text-white text-[8px] px-1 rounded", children: activeEffect })
       ] })
     ] }),
@@ -1179,7 +1217,7 @@ const toggleScreenShare = async () => {
         /* @__PURE__ */ jsx(PhoneOff, { className: "w-8 h-8" }),
         /* @__PURE__ */ jsx("span", { className: "text-[10px] font-bold", children: "\u7D42\u4E86" })
       ] }),
-      isVideoEnabled && /* @__PURE__ */ jsx("button", { onClick: toggleVideo, className: `p-4 rounded-full transition-all ${isVideoOff ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"}`, children: isVideoOff ? /* @__PURE__ */ jsx(VideoOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Video, { className: "w-6 h-6" }) })
+      /* @__PURE__ */ jsx("button", { onClick: toggleVideo, disabled: cameraBusy, "data-call-video": true, "aria-label": videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", title: videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", className: `p-4 rounded-full transition-all ${isVideoOff ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"}`, children: isVideoOff ? /* @__PURE__ */ jsx(VideoOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Video, { className: "w-6 h-6" }) })
     ] })
   ] });
 };
@@ -1191,7 +1229,9 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
   const [isVideoOff, setIsVideoOff] = useState(!isVideoEnabled);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [callError, setCallError] = useState(null);
-  const remoteAudioRef = useRef(null);
+  const [videoMode, setVideoMode] = useState(isVideoEnabled);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [cameraError, setCameraError] = useState("");
   const localVideoRef = useRef(null);
   const pcsRef = useRef(new Map());
   const localStreamRef = useRef(null);
@@ -1335,24 +1375,8 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
     }
 
     pc.ontrack = (event) => {
-      event.streams?.[0]?.getTracks?.().forEach((t) => {
-        try { remoteStream.addTrack(t); } catch { }
-      });
-      // Ensure remote audio keeps playing (Safari/autoplay and Wi-Fi switch robustness)
-      try {
-        if (remoteAudioRef.current) {
-          const audioTracks = remoteStream.getAudioTracks ? remoteStream.getAudioTracks() : [];
-          const mixed = new MediaStream();
-          audioTracks.forEach((t) => {
-            try { mixed.addTrack(t); } catch { }
-          });
-          if (mixed.getAudioTracks().length > 0) {
-            remoteAudioRef.current.srcObject = mixed;
-            remoteAudioRef.current.muted = false;
-            remoteAudioRef.current.play?.().catch(() => {});
-          }
-        }
-      } catch { }
+      if (!remoteStream.getTracks().some((t) => t.id === event.track.id)) remoteStream.addTrack(event.track);
+      setRemoteStreams((prev) => ({ ...prev, [remoteUid]: remoteStream }));
     };
 
     const sessionRef = doc(db, "artifacts", appId, "public", "data", "chats", chatId, "group_calls", sessionId);
@@ -1366,17 +1390,26 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
     };
 
     const iAmOfferer = user.uid < remoteUid;
+    if (iAmOfferer && localStreamRef.current && !videoTransceiver(pc)) {
+      pc.addTransceiver("video", { direction: "sendrecv", streams: [localStreamRef.current] });
+    }
 
     const unsubPair = onSnapshot(pairRef, async (snap) => {
       const data = snap.data() || {};
       try {
         if (!data.offerSdp && iAmOfferer && pc.signalingState === "stable") {
-          const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+          const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
           await setDoc(pairRef, { offerSdp: offer.sdp, offerType: offer.type, offererId: user.uid, sessionId }, { merge: true });
         }
         if (data.offerSdp && !iAmOfferer && !pc.currentRemoteDescription) {
           await pc.setRemoteDescription(new RTCSessionDescription({ type: data.offerType || "offer", sdp: data.offerSdp }));
+          const video = videoTransceiver(pc);
+          if (video) {
+            video.direction = "sendrecv";
+            const track = localStreamRef.current?.getVideoTracks()[0];
+            if (track && !video.sender.track) await video.sender.replaceTrack(track);
+          }
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           await setDoc(pairRef, { answerSdp: answer.sdp, answerType: answer.type, answererId: user.uid }, { merge: true });
@@ -1426,7 +1459,36 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
     setIsMuted(shouldMute);
   };
 
+  const startCamera = async () => {
+    const stream = localStreamRef.current;
+    if (!stream || cameraBusy) return;
+    setCameraBusy(true);
+    setCameraError("");
+    try {
+      const camStream = await navigator.mediaDevices.getUserMedia({ video: CAMERA_CONSTRAINTS, audio: false });
+      const track = camStream.getVideoTracks()[0];
+      if (localStreamRef.current !== stream) { track.stop(); return; }
+      await replaceOutgoingVideoTrackAll(track);
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      videoDevicesRef.current = devices.filter((d) => d.kind === "videoinput");
+      activeVideoDeviceIdRef.current = track.getSettings?.().deviceId || null;
+      setIsVideoOff(false);
+      setVideoMode(true);
+      await setDoc(
+        doc(db, "artifacts", appId, "public", "data", "chats", chatId, "group_calls", sessionId, "participants", user.uid),
+        { videoEnabled: true },
+        { merge: true }
+      );
+    } catch (e) {
+      console.warn("startCamera failed:", e);
+      setCameraError("カメラを開始できませんでした。カメラの許可を確認してください。");
+    } finally {
+      setCameraBusy(false);
+    }
+  };
+
   const toggleVideo = () => {
+    if (!videoMode) { startCamera(); return; }
     const stream = localStreamRef.current;
     if (!stream) return;
     const shouldDisable = !isVideoOff;
@@ -1451,13 +1513,13 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
       try { await localVideoRef.current.play(); } catch { }
     }
     pcsRef.current.forEach((pc) => {
-      const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
+      const sender = videoTransceiver(pc)?.sender;
       if (sender) sender.replaceTrack(newTrack).catch(() => {});
     });
   };
 
   const switchCamera = async () => {
-    if (!isVideoEnabled || isVideoOff || isScreenSharing) return;
+    if (!videoMode || isVideoOff || isScreenSharing) return;
     try {
       let devices = videoDevicesRef.current;
       if (!devices || devices.length === 0) {
@@ -1498,7 +1560,7 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
         await stopScreenAudio(s);
         try { s.getTracks().forEach((t) => t.stop()); } catch { }
       }
-      if (!isVideoEnabled || !localStreamRef.current) return;
+      if (!videoMode || !localStreamRef.current) return;
       const deviceId = activeVideoDeviceIdRef.current;
       const camStream = await navigator.mediaDevices.getUserMedia({
         video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 640, max: 1280 }, height: { ideal: 360, max: 720 }, frameRate: { ideal: 24, max: 30 } } : { facingMode: "user", width: { ideal: 640, max: 1280 }, height: { ideal: 360, max: 720 }, frameRate: { ideal: 24, max: 30 } },
@@ -1513,7 +1575,7 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
   };
 
   const toggleScreenShare = async () => {
-    if (!isVideoEnabled || (isVideoOff && !isScreenSharing)) return;
+    if (!videoMode || (isVideoOff && !isScreenSharing)) return;
     if (isScreenSharing) {
       await stopScreenShare();
       return;
@@ -1560,7 +1622,13 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
 
   return /* @__PURE__ */ jsxs("div", { ref: mediaRootRef, className: "fixed inset-0 z-[1000] bg-black flex flex-col", children: [
       jsx(CallTools, { uid: user.uid, chatId, room, pcsRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }),
-      /* @__PURE__ */ jsx("audio", { "data-call-remote": true, ref: remoteAudioRef, autoPlay: true, playsInline: true }),
+      tiles.length === 1 && jsx("audio", { "data-call-remote": true }, "audio-idle"),
+      tiles.filter((t) => !t.isLocal).map((t) => jsx("audio", { "data-call-remote": true, autoPlay: true, playsInline: true, ref: (el) => {
+        if (!el) return;
+        const tracks = t.stream.getAudioTracks();
+        if (tracks.length && el.srcObject?.getAudioTracks()[0] !== tracks[0]) el.srcObject = new MediaStream(tracks);
+        if (el.srcObject && el.paused) el.play().catch(() => {});
+      } }, `audio-${t.uid}`)),
     /* @__PURE__ */ jsx("div", { className: "flex-1 relative overflow-hidden", style: { backgroundImage: backgroundUrl ? `url(${backgroundUrl})` : void 0, backgroundSize: "cover", backgroundPosition: "center" }, children: /* @__PURE__ */ jsx("div", { className: "w-full h-full p-2", style: { display: "grid", gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: "8px" }, children: tiles.map((t) => {
       const isLocal = t.isLocal;
       const filter = isLocal ? getFilterStyle(activeEffect) : "none";
@@ -1568,23 +1636,25 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
         /* @__PURE__ */ jsx("video", { "data-call-remote": isLocal ? undefined : true, ref: (el) => {
           if (!el) return;
           if (t.stream && el.srcObject !== t.stream) el.srcObject = t.stream;
-          el.muted = isLocal;
+          el.muted = true;
           el.playsInline = true;
           el.autoplay = true;
-          try { el.play(); } catch { }
-        }, className: "w-full h-full object-cover", style: { filter, transform: isLocal ? "scaleX(-1)" : void 0 }, autoPlay: true, playsInline: true }),
+          el.play()?.catch(() => {});
+        }, className: "w-full h-full object-cover", style: { filter }, autoPlay: true, playsInline: true }),
+        (isLocal ? !videoMode : participants.find((p) => p.uid === t.uid)?.videoEnabled === false) && jsx("div", { className: "absolute inset-0 flex items-center justify-center bg-gray-800 text-white", children: jsx(User, { className: "w-10 h-10" }) }),
         /* @__PURE__ */ jsx("div", { className: "absolute bottom-1 left-1 bg-black/40 text-white text-[10px] px-2 py-0.5 rounded-full", children: isLocal ? "You" : (participants.find((p) => p.uid === t.uid)?.name || t.uid.slice(0, 6)) })
       ] }, t.uid);
     }) }) }),
+    cameraError && jsx("p", { role: "alert", className: "bg-white text-red-600 text-xs font-bold text-center px-4 py-2", children: cameraError }),
     /* @__PURE__ */ jsxs("div", { className: "relative z-[1003] h-24 bg-black/80 flex items-center justify-center gap-2 sm:gap-6 pb-6 backdrop-blur-lg", children: [
       /* @__PURE__ */ jsx("button", { onClick: toggleMute, className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${isMuted ? "bg-red-600 text-white" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isMuted ? /* @__PURE__ */ jsx(MicOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Mic, { className: "w-6 h-6" }) }),
-      /* @__PURE__ */ jsx("button", { onClick: switchCamera, disabled: !isVideoEnabled || isVideoOff || isScreenSharing, className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!isVideoEnabled || isVideoOff || isScreenSharing ? "bg-gray-700/50 text-white/50" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: /* @__PURE__ */ jsx(RefreshCcw, { className: "w-6 h-6" }) }),
-      /* @__PURE__ */ jsx("button", { onClick: toggleScreenShare, disabled: !isVideoEnabled || (isVideoOff && !isScreenSharing), className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!isVideoEnabled || isVideoOff ? "bg-gray-700/50 text-white/50" : isScreenSharing ? "bg-green-500 text-white hover:bg-green-600" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isScreenSharing ? /* @__PURE__ */ jsx(ScreenShareOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(ScreenShare, { className: "w-6 h-6" }) }),
+      /* @__PURE__ */ jsx("button", { onClick: switchCamera, disabled: !videoMode || isVideoOff || isScreenSharing, className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!videoMode || isVideoOff || isScreenSharing ? "bg-gray-700/50 text-white/50" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: /* @__PURE__ */ jsx(RefreshCcw, { className: "w-6 h-6" }) }),
+      /* @__PURE__ */ jsx("button", { onClick: toggleScreenShare, disabled: !videoMode || (isVideoOff && !isScreenSharing), className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!videoMode || isVideoOff ? "bg-gray-700/50 text-white/50" : isScreenSharing ? "bg-green-500 text-white hover:bg-green-600" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isScreenSharing ? /* @__PURE__ */ jsx(ScreenShareOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(ScreenShare, { className: "w-6 h-6" }) }),
       /* @__PURE__ */ jsxs("button", { onClick: onEndCall, className: "w-16 h-16 sm:w-20 sm:h-20 shrink-0 bg-red-600 rounded-full text-white shadow-lg hover:bg-red-700 transform hover:scale-110 transition-all flex flex-col items-center justify-center gap-1", children: [
         /* @__PURE__ */ jsx(PhoneOff, { className: "w-8 h-8" }),
         /* @__PURE__ */ jsx("span", { className: "text-[10px] font-bold", children: "\u7D42\u4E86" })
       ] }),
-      isVideoEnabled && /* @__PURE__ */ jsx("button", { onClick: toggleVideo, className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${isVideoOff ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isVideoOff ? /* @__PURE__ */ jsx(VideoOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Video, { className: "w-6 h-6" }) })
+      /* @__PURE__ */ jsx("button", { onClick: toggleVideo, disabled: cameraBusy, "data-call-video": true, "aria-label": videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", title: videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${isVideoOff ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isVideoOff ? /* @__PURE__ */ jsx(VideoOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Video, { className: "w-6 h-6" }) })
     ] })
   ] });
 };
