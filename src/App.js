@@ -24,6 +24,7 @@ import RingSync from "./line/RingSync";
 import ChatTools from "./line/ChatTools";
 import { MessageActions, useFavorites, useReadingPosition } from "./line/ChatActions";
 import CallTools from "./line/CallTools";
+import CallFun from "./line/CallFun";
 import useChatDraft from "./line/useChatDraft";
 import ToolboxView from "./line/ToolboxView";
 import { ChatVideo, useChatMedia } from "./line/ChatMedia";
@@ -1192,6 +1193,7 @@ const toggleScreenShare = async () => {
     ] });
   }
   return /* @__PURE__ */ jsxs("div", { ref: mediaRootRef, className: "fixed inset-0 z-[1000] bg-black flex flex-col animate-in fade-in", style: { backgroundImage: backgroundUrl ? `url(${backgroundUrl})` : "none", backgroundSize: "cover" }, children: [
+      jsx(CallFun, { db, appId, chatId, sessionId, uid: user.uid }),
       jsx(CallTools, { uid: user.uid, chatId, room, pcRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }),
     /* @__PURE__ */ jsxs("div", { className: "call-media min-h-0 relative flex-1 flex items-center justify-center backdrop-blur-md bg-black/30", children: [
       /* @__PURE__ */ jsx("audio", { "data-call-remote": true, ref: remoteAudioRef, autoPlay: true, playsInline: true, className: "hidden" }),
@@ -1621,6 +1623,7 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
   }
 
   return /* @__PURE__ */ jsxs("div", { ref: mediaRootRef, className: "fixed inset-0 z-[1000] bg-black flex flex-col", children: [
+      jsx(CallFun, { db, appId, chatId, sessionId, uid: user.uid }),
       jsx(CallTools, { uid: user.uid, chatId, room, pcsRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }),
       tiles.length === 1 && jsx("audio", { "data-call-remote": true }, "audio-idle"),
       tiles.filter((t) => !t.isLocal).map((t) => jsx("audio", { "data-call-remote": true, autoPlay: true, playsInline: true, ref: (el) => {
@@ -8048,6 +8051,11 @@ const loadMorePosts = async () => {
         }
       }
       await batch.commit();
+
+      // 通話中のリアクション・お絵かきも消す
+      const fxCol = collection(db, "artifacts", appId, "public", "data", "chats", chatId, "call_fx");
+      const fxSnap = await getDocs(targetSessionId ? query(fxCol, where("sessionId", "==", targetSessionId)) : fxCol).catch(() => null);
+      if (fxSnap) await Promise.all(fxSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
     } catch (e) {
       console.warn("cleanupCallSignaling failed (non-fatal):", e);
     }
@@ -8085,6 +8093,7 @@ const cleanupGroupCallArtifacts = async (chatId, sessionId) => {
     }
 
     await deleteDocsInCollection(collection(sessionRef, "participants"));
+    await deleteDocsInCollection(query(collection(db, "artifacts", appId, "public", "data", "chats", chatId, "call_fx"), where("sessionId", "==", sessionId)));
     await deleteDoc(sessionRef).catch(() => {});
   } catch (e) {
     console.warn("cleanupGroupCallArtifacts failed (non-fatal):", e);

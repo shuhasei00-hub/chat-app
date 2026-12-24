@@ -43,3 +43,22 @@ body {
 .call-tools-actions button { flex:1; }
 @keyframes chat-jump { from { outline:3px solid #06c755; } to { outline:3px solid transparent; } }
 .chat-jump-highlight { animation:chat-jump 2s ease-out; border-radius:12px; }
+
+/* 通話中のリアクションとお絵かき */
+.call-fun-launch { position:absolute; left:12px; top:max(12px,env(safe-area-inset-top)); z-index:1004; display:flex; flex-wrap:wrap; gap:8px; max-width:calc(100% - 160px); }
+.call-fun-launch button { position:relative; display:flex; align-items:center; justify-content:center; min-width:40px; height:40px; border-radius:20px; background:rgba(17,24,39,.85); color:#fff; }
+.call-fun-picker { display:flex; flex-wrap:wrap; gap:6px; width:100%; }
+.call-fun-picker button { font-size:22px; }
+.call-fun-launch .call-fun-error { padding:0 12px; font-size:11px; background:#b91c1c; }
+.call-fun-dot { position:absolute; top:4px; right:4px; width:9px; height:9px; border-radius:50%; background:#fb923c; }
+.call-fun-float { position:absolute; inset:0 0 96px; z-index:1200; overflow:hidden; pointer-events:none; }
+.call-fun-float span { position:absolute; bottom:0; font-size:44px; animation:call-float 2.5s ease-out forwards; }
+@keyframes call-float { from { transform:translateY(0) scale(.6); opacity:0; } 15% { opacity:1; transform:translateY(-8vh) scale(1.2); } to { transform:translateY(-55vh) scale(1); opacity:0; } }
+.call-board { position:absolute; inset:0 0 96px; z-index:1100; display:flex; flex-direction:column; background:#374151; padding:8px; gap:8px; }
+.call-board-tools { display:flex; justify-content:center; flex-wrap:wrap; gap:8px; }
+.call-board-tools button { display:flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:50%; background:#fff; color:#111827; border:2px solid transparent; }
+.call-board-tools button[aria-pressed="true"] { border-color:#06c755; box-shadow:0 0 0 2px #06c755; }
+.call-board-confirm { display:flex; justify-content:center; align-items:center; gap:10px; color:#fff; font-size:12px; font-weight:700; }
+.call-board-confirm button { background:#fff; color:#111827; padding:6px 14px; border-radius:14px; }
+.call-board-area { flex:1; min-height:0; container-type:size; display:flex; align-items:center; justify-content:center; }
+.call-board-area canvas { width:min(100cqw,75cqh); aspect-ratio:3/4; background:#fff; border-radius:12px; touch-action:none; cursor:crosshair; }
