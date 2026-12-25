@@ -7,6 +7,7 @@ import { describe, findWatched, look as sightOf } from "./mascotEyes";
 import { askMascot, captureFace, snapshot, toScreen } from "./mascotVision";
 import MascotPanel, { addBond, persona, todayMood } from "./MascotPanel";
 import MascotJanken from "./MascotJanken";
+import { sign } from "./mascotSign";
 
 // 画面を歩き回るマスコット。見た目は1つの SVG を毎フレーム描き直して、形と表情をなめらかに変える。
 const W = 140, H = 160, FLOOR = 150, SCALE = 0.72;
@@ -63,14 +64,6 @@ function face(mood, cy, s, blink, gx, gy, time) {
   }
 }
 
-// じゃんけんの手（手のひらと指を、ふちどり線で描く）
-function hand(kind, x, y) {
-  const fingers = { rock: [], scissors: [[-6, -23], [8, -22]], paper: [[-19, -10], [-10, -21], [0, -24], [10, -21], [18, -13]] }[kind];
-  const line = (w, color) => fingers.map(([dx, dy]) => `<path d="M0 0L${dx} ${dy}" stroke="${color}" stroke-width="${w}" stroke-linecap="round"/>`).join("");
-  return `<g transform="translate(${x} ${y})">${line(12, INK)}<circle r="13" fill="#fff" stroke="${INK}" stroke-width="3.5"/>${line(6, "#fff")}`
-    + (kind === "paper" ? "" : `<path d="M-8-3q3-5 6 0q3-5 6 0q3-4 6 1M-9 5q6 5 13 0" fill="none" stroke="${INK}" stroke-width="2.5" stroke-linecap="round"/>`) + "</g>";
-}
-
 function draw(p, time) {
   const s = p.shape, walking = p.action === "walk", held = p.action === "held";
   const breathe = Math.sin(time * 2.2) * 1.2;
@@ -102,7 +95,7 @@ function draw(p, time) {
     + `<path d="${bodyPath(shape, cy, time)}" fill="${p.prank ? "#d8b4fe" : "#fff"}" ${stroke}/>`
     + (p.prank ? [-1, 1].map(side => `<path d="M${70 + side * 10} ${cy - s.h / 2 + 2}l${side * 16} -20l${side * 4} 24Z" fill="#7c3aed" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>`).join("") : "")
     + face(p.prank ? "laugh" : p.mood, cy, shape, p.blink, p.gx, p.gy, time)
-    + (p.hand ? `<path d="M${70 + s.w / 2} ${cy + 8}Q116 ${cy + 28} 126 ${cy + 6}" fill="none" stroke="${INK}" stroke-width="11" stroke-linecap="round"/>` + `<g transform="translate(126 ${cy + 4}) scale(1.35)">${hand(p.hand, 0, 0)}</g>` : "") + "</g>";
+    + (p.hand ? `<path d="M${70 + s.w / 2} ${cy + 8}Q118 ${cy + 36} 136 ${cy + 26}" fill="none" stroke="${INK}" stroke-width="11" stroke-linecap="round"/><path d="M${70 + s.w / 2} ${cy + 8}Q118 ${cy + 36} 136 ${cy + 26}" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/><g transform="translate(136 ${cy - 24}) scale(1.2)">${sign(p.hand)}</g>` : "") + "</g>";
 }
 
 export default function Mascot({ user, db, appId, view, chatId, inCall, blocked }) {
@@ -383,7 +376,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
       if (p.now > p.waveUntil) p.wave = false;
       const el = root.current;
       if (el && svg.current) {
-        const [px, py] = ctx.current.game ? [window.innerWidth / 2, Math.max(270, window.innerHeight - 340)] : p.giant ? [window.innerWidth / 2, window.innerHeight * 0.85] : [p.x, p.y];
+        const [px, py] = ctx.current.game ? [window.innerWidth / 2, Math.max(270, window.innerHeight - 490)] : p.giant ? [window.innerWidth / 2, window.innerHeight * 0.85] : [p.x, p.y];
         el.style.transform = `translate(${px.toFixed(1)}px,${py.toFixed(1)}px)`;
         el.style.setProperty("--shift", `${clamp(p.x, 100, window.innerWidth - 100) - p.x}px`);
         svg.current.innerHTML = draw(p, p.now);
