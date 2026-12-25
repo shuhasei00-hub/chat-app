@@ -15,19 +15,30 @@ const Card = ({ who, hand, win }) => <div style={{ flex: 1, textAlign: "center",
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export default function MascotJanken({ ask, onHand, onResult, onClose }) {
-  const [message, setMessage] = useState("カメラに手が映るようにしてね。撮った写真1枚が Google の Gemini に送られます。");
+  const [message, setMessage] = useState("カメラに手が映るようにしてね。撮った写真1枚が Google の Gemini に送られます。カメラは閉じるまでオンです。");
   const [busy, setBusy] = useState(false);
   const [round, setRound] = useState({ mine: null, yours: null, result: null });
   const video = useRef(null), stream = useRef(null), alive = useRef(true);
   const stop = () => { stream.current?.getTracks().forEach(t => t.stop()); stream.current = null; };
   useEffect(() => { alive.current = true; return () => { alive.current = false; stop(); onHand(null); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [pick, setPick] = useState(null); // 判定できなかったときのマスコットの手
+  const judge = (mine, hand) => {
+    const result = (KINDS.indexOf(mine) - KINDS.indexOf(hand) + 3) % 3; // 0:あいこ 1:利用者の勝ち 2:マスコットの勝ち
+    setPick(null);
+    setRound({ mine, yours: hand, result });
+    setMessage(`きみは${NAMES[hand]}、ぼくは${NAMES[mine]}。${["あいこだね！", "きみの勝ち！くやしい〜", "ぼくの勝ち！えへへ"][result]}`);
+    onResult(["surprised", "sad", "laugh"][result]);
+  };
+
   const play = async () => {
     setBusy(true);
+    setPick(null);
     setRound({ mine: null, yours: null, result: null });
     onHand(null);
     try {
-      if (!stream.current) {
+      if (!stream.current?.getVideoTracks().some(t => t.readyState === "live")) {
+        stop();
         const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 640 }, audio: false });
         if (!alive.current) { s.getTracks().forEach(t => t.stop()); return; }
         stream.current = s;
@@ -45,16 +56,22 @@ export default function MascotJanken({ ask, onHand, onResult, onClose }) {
       setMessage("ぽん！"); onHand(mine); setRound({ mine, yours: null, result: null }); await sleep(500);
       if (!alive.current) return;
       const frame = snapshot(video.current, 640);
-      stop(); // 撮ったらすぐカメラを切る
       if (!frame) throw new Error("写真が撮れなかった");
       setMessage("きみの手を見てるよ…");
-      const { hand } = await ask({ kind: "hand", frames: [frame] });
-      if (!alive.current) return;
-      if (!KINDS.includes(hand)) { setMessage("手がよく見えなかった… もう一回やろう"); return; }
-      const result = (KINDS.indexOf(mine) - KINDS.indexOf(hand) + 3) % 3; // 0:あいこ 1:利用者の勝ち 2:マスコットの勝ち
-      setRound({ mine, yours: hand, result });
-      setMessage(`きみは${NAMES[hand]}、ぼくは${NAMES[mine]}。${["あいこだね！", "きみの勝ち！くやしい〜", "ぼくの勝ち！えへへ"][result]}`);
-      onResult(["surprised", "sad", "laugh"][result]);
+      // 混雑していることがあるので、同じ写真で3回まで判定を頼む
+      let hand;
+      for (let i = 0; !hand; i++) {
+        try { ({ hand } = await ask({ kind: "hand", frames: [frame] })); }
+        catch (e) {
+          if (!alive.current) return;
+          if (i >= 2) { setPick(mine); setMessage("AIが混み合っていて判定できなかった… 出した手を下から選んでね"); return; }
+          setMessage("混み合ってるみたい。もう一度見てるよ…");
+          await sleep(2500);
+        }
+        if (!alive.current) return;
+      }
+      if (!KINDS.includes(hand)) { setPick(mine); setMessage("手がよく見えなかった… 下から選ぶか、もう一回勝負してね"); return; }
+      judge(mine, hand);
     } catch (e) {
       stop();
       if (alive.current) setMessage(e.name === "NotAllowedError" ? "カメラが許可されてないみたい" : `うまくできなかった… ${e.message}`);
@@ -69,6 +86,7 @@ export default function MascotJanken({ ask, onHand, onResult, onClose }) {
       <Card who="きみ" hand={round.yours} win={round.result === 1} />
     </div>
     <video ref={video} muted playsInline style={{ width: 128, height: 96, objectFit: "cover", transform: "scaleX(-1)", borderRadius: 12, background: "#111", margin: "0 auto" }} />
+    {pick && <div className="mp-row" style={{ justifyContent: "center" }}>{KINDS.map(k => <button key={k} onClick={() => judge(pick, k)}>{NAMES[k]}</button>)}</div>}
     <div className="mp-row" style={{ justifyContent: "center" }}><button disabled={busy} onClick={play}>{busy ? "…" : "勝負する"}</button></div>
   </div>;
 }
