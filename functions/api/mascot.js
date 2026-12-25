@@ -43,8 +43,12 @@ export const onRequestPost = async ({ request, env }) => {
     parts.push({ text: `今回の切り口（場に合わないときは無理に使わない）: ${ANGLES[Math.floor(Math.random() * ANGLES.length)]}` });
     if (said.length) parts.push({ text: `あなたが最近言ったこと（同じ言い回しや話題は避ける）: ${JSON.stringify(said)}` });
 
-    const model = env.GEMINI_MODEL || "gemini-3.7-flash";
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    // 混雑(503)や上限(429)のときは、次のモデルで試す
+    const models = [...new Set([env.GEMINI_MODEL || "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"])];
+    let res;
+    for (const model of models) {
+      try {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
       body: JSON.stringify({
@@ -57,11 +61,18 @@ export const onRequestPost = async ({ request, env }) => {
           responseSchema: { type: "OBJECT", properties: { text: { type: "STRING" }, mood: { type: "STRING", enum: MOODS }, ...(kind && { points: { type: "ARRAY", items: { type: "OBJECT", properties: { x: NUM, y: NUM }, required: ["x", "y"] } } }) }, required: ["text", "mood"] },
         },
       }),
-      signal: AbortSignal.timeout(kind ? 20000 : 8000),
+      signal: AbortSignal.timeout(kind ? 12000 : 6000),
     });
+      } catch (e) {
+        if (model === models[models.length - 1]) throw e;
+        continue;
+      }
+      if (![404, 429, 500, 503, 504].includes(res.status)) break;
+    }
     if (!res.ok) {
       const detail = (await res.json().catch(() => null))?.error?.message || "";
-      return json({ error: `Gemini: ${res.status} ${detail}`.slice(0, 200) }, 502);
+      const busy = res.status === 503 || res.status === 429;
+      return json({ error: busy ? `Geminiが混み合っているか、利用上限です（${res.status}）。少し待ってね` : `Gemini: ${res.status} ${detail}`.slice(0, 200) }, 502);
     }
     const data = await res.json();
     const out = JSON.parse((data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join(""));
