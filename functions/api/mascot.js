@@ -4,7 +4,6 @@ import { json } from "../_lib/util.js";
 
 const MOODS = ["neutral", "happy", "laugh", "angry", "sad", "surprised", "sleepy", "love", "shy"];
 const VISION = {
-  hand: "写真は、じゃんけんをしている利用者です。写っている手がグーなら rock、チョキなら scissors、パーなら paper を hand に入れてください。手がない、はっきりしない場合は none にしてください。推測で決めないこと。text は「見えた」とだけ入れてください。",
   face: "写真は、このアプリの利用者本人がカメラをオンにして見せてくれた今の顔です。表情や様子だけを見て、やさしくひとこと言ってください。誰なのか、年齢、性別、人種、健康状態、容姿の良し悪しには触れないこと。顔が写っていなければ、顔が見えないと伝えてください。",
   image: "利用者と一緒に画像を見ています。実際に写っている具体的なものに触れて感想を言ってください。写っている人が誰かは推測しないこと。",
   video: "利用者と一緒に動画を見ています。画像は古い順に並んだ数秒おきのコマです（音は聞こえません）。動きや場面の変化に触れて感想を言ってください。写っている人が誰かは推測しないこと。",
@@ -66,7 +65,7 @@ export const onRequestPost = async ({ request, env }) => {
           thinkingConfig: { thinkingLevel: "low" },
           maxOutputTokens: 1024,
           responseMimeType: "application/json",
-          responseSchema: { type: "OBJECT", properties: { text: { type: "STRING" }, mood: { type: "STRING", enum: MOODS }, ...(kind && { points: { type: "ARRAY", items: { type: "OBJECT", properties: { x: NUM, y: NUM }, required: ["x", "y"] } } }), ...(chat && { remind_text: { type: "STRING" }, remind_at: { type: "STRING" } }), ...(kind === "hand" && { hand: { type: "STRING", enum: ["rock", "scissors", "paper", "none"] } }) }, required: kind === "hand" ? ["text", "mood", "hand"] : ["text", "mood"] },
+          responseSchema: { type: "OBJECT", properties: { text: { type: "STRING" }, mood: { type: "STRING", enum: MOODS }, ...(kind && { points: { type: "ARRAY", items: { type: "OBJECT", properties: { x: NUM, y: NUM }, required: ["x", "y"] } } }), ...(chat && { remind_text: { type: "STRING" }, remind_at: { type: "STRING" } }) }, required: ["text", "mood"] },
         },
       }),
       signal: AbortSignal.timeout(kind ? 12000 : 6000),
@@ -87,7 +86,7 @@ export const onRequestPost = async ({ request, env }) => {
     const line = String(out.text || "").slice(0, chat ? 200 : 60);
     if (!line) return json({ error: "返事がありません" }, 502);
     const at = /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(out.remind_at) ? out.remind_at : null;
-    return json({ ...(kind === "hand" && { hand: out.hand }), ...(chat && at && out.remind_text && { remind: { text: String(out.remind_text).slice(0, 200), at } }), text: line, mood: MOODS.includes(out.mood) ? out.mood : "neutral",
+    return json({ ...(chat && at && out.remind_text && { remind: { text: String(out.remind_text).slice(0, 200), at } }), text: line, mood: MOODS.includes(out.mood) ? out.mood : "neutral",
       points: (Array.isArray(out.points) ? out.points : []).slice(0, 4)
         .filter((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y))
         .map((p) => [Math.min(1, Math.max(0, p.x)), Math.min(1, Math.max(0, p.y))]),

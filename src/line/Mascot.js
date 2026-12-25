@@ -480,14 +480,14 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   return <>
     {cam && <video className="mascot-cam" aria-label="カメラ使用中" autoPlay muted playsInline ref={v => { if (v && v.srcObject !== cam) v.srcObject = cam; }} />}
   {talk && <MascotPanel user={user} ask={async body => ask(account && body.kind === "chat" ? { ...body, account: await accountSummary(user, db, appId) } : body)} history={talkLog} onMood={m => feel(m, 4)} onJanken={() => { setTalk(false); setGame(true); }} onClose={() => setTalk(false)} />}
-  {game && <MascotJanken ask={ask} onHand={h => { pet.current.hand = h; setBubble(""); }} onResult={m => { addBond(1); setTimeout(() => feel(m, 3), 600); }} onClose={() => setGame(false)} />}
+  {game && <MascotJanken onHand={h => { pet.current.hand = h; setBubble(""); }} onResult={m => { addBond(1); setTimeout(() => feel(m, 3), 600); }} onClose={() => setGame(false)} />}
   {prank && <>
     {(prank.kind === "steps" || prank.kind === "stickers") && <div className="mascot-steps" aria-hidden="true">{Array.from({ length: prank.kind === "steps" ? 9 : 24 }, (_, i) => <span key={i} style={prank.kind === "steps" ? { left: `${10 + i * 9 + (i % 2) * 6}%`, top: `${82 - i * 8}%`, animationDelay: `${i * 0.25}s` } : { left: `${(i % 4) * 25 + (i * 7) % 12}%`, top: `${Math.floor(i / 4) * 16 + (i * 5) % 9}%`, fontSize: 72, animationDelay: `${i * 0.08}s` }}>{prank.kind === "steps" ? "🐾" : "🍙"}</span>)}</div>}
     <button className="mascot-prank" onClick={() => endPrank.current?.()}>😈 いたずら中：{prank.note}（エラーではありません）<b>やめて</b></button>
   </>}
-  <div ref={root} className="mascot">
-    {bubble && <div role="status" className="mascot-bubble">{bubble}</div>}
     {menu && <div className="mascot-menu">
+      <button className="mascot-stow" onClick={() => toggleHidden(true)}>しまう</button>
+      <button onClick={() => setMenu(false)}>閉じる</button>
       <button onClick={() => { setMenu(false); if (Date.now() - pettedAt.current > 60000) { pettedAt.current = Date.now(); addBond(1); }
         pet.current.thoughtAt = -10; comment({ mood: "love", text: "えへへ、うれしい" }, "頭をなでてもらった"); }}>なでる</button>
       {COMMENTS && <button aria-pressed={ai} onClick={() => {
@@ -519,8 +519,9 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
         try { say(await ask({ situation: "接続テスト。元気にあいさつする" })); window.alert("AI接続OK：Gemini から返事が来ました"); }
         catch (e) { window.alert(`AI接続NG：${e.message}`); }
       }}>AIテスト</button>
-      <button onClick={() => toggleHidden(true)}>しまう</button>
     </div>}
+  <div ref={root} className="mascot">
+    {bubble && <div role="status" className="mascot-bubble">{bubble}</div>}
     <svg ref={svg} width={W * SCALE} height={H * SCALE} viewBox={`0 0 ${W} ${H}`} aria-hidden="true" />
     <button className="mascot-hit" aria-label="マスコット（ドラッグで移動、タップでメニュー）" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onClick={e => { if (e.detail === 0) tap(); }} />
   </div>

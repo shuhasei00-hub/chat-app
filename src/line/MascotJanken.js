@@ -1,6 +1,6 @@
 // カメラじゃんけん: マスコットが手を出し、利用者の手を Gemini が見て判定する
 import React, { useEffect, useRef, useState } from "react";
-import { snapshot } from "./mascotVision";
+import { loadHands, readHand } from "./handRecognizer";
 import { sign } from "./mascotSign";
 
 const KINDS = ["rock", "scissors", "paper"];
@@ -14,13 +14,14 @@ const Card = ({ who, hand, win }) => <div style={{ flex: 1, textAlign: "center",
 </div>;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export default function MascotJanken({ ask, onHand, onResult, onClose }) {
-  const [message, setMessage] = useState("カメラに手が映るようにしてね。撮った写真1枚が Google の Gemini に送られます。カメラは閉じるまでオンです。");
+export default function MascotJanken({ onHand, onResult, onClose }) {
+  const [message, setMessage] = useState("カメラに手が映るようにしてね。手の判定はこの端末の中で行い、写真は送りません。カメラは閉じるまでオンです。");
   const [busy, setBusy] = useState(false);
   const [round, setRound] = useState({ mine: null, yours: null, result: null });
   const video = useRef(null), stream = useRef(null), alive = useRef(true);
   const stop = () => { stream.current?.getTracks().forEach(t => t.stop()); stream.current = null; };
-  useEffect(() => { alive.current = true; return () => { alive.current = false; stop(); onHand(null); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { alive.current = true; loadHands().catch(() => {}); // 先に読み込んでおく
+    return () => { alive.current = false; stop(); onHand(null); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [pick, setPick] = useState(null); // 判定できなかったときのマスコットの手
   const judge = (mine, hand) => {
@@ -46,6 +47,9 @@ export default function MascotJanken({ ask, onHand, onResult, onClose }) {
         await video.current.play();
         await sleep(800);
       }
+      // 判定の準備（初回だけ数秒かかる）
+      setMessage("準備中… 少し待ってね");
+      const detector = await Promise.race([loadHands(), sleep(20000).then(() => null)]).catch(() => null);
       for (const word of ["最初はグー", "じゃんけん…"]) {
         if (!alive.current) return;
         setMessage(word); onHand("rock"); await sleep(900);
@@ -55,22 +59,11 @@ export default function MascotJanken({ ask, onHand, onResult, onClose }) {
       const mine = KINDS[Math.floor(Math.random() * 3)];
       setMessage("ぽん！"); onHand(mine); setRound({ mine, yours: null, result: null }); await sleep(500);
       if (!alive.current) return;
-      const frame = snapshot(video.current, 640);
-      if (!frame) throw new Error("写真が撮れなかった");
-      setMessage("きみの手を見てるよ…");
-      // 混雑していることがあるので、同じ写真で3回まで判定を頼む
-      let hand;
-      for (let i = 0; !hand; i++) {
-        try { ({ hand } = await ask({ kind: "hand", frames: [frame] })); }
-        catch (e) {
-          if (!alive.current) return;
-          if (i >= 2) { setPick(mine); setMessage("AIが混み合っていて判定できなかった… 出した手を下から選んでね"); return; }
-          setMessage("混み合ってるみたい。もう一度見てるよ…");
-          await sleep(2500);
-        }
-        if (!alive.current) return;
-      }
-      if (!KINDS.includes(hand)) { setPick(mine); setMessage("手がよく見えなかった… 下から選ぶか、もう一回勝負してね"); return; }
+      if (!detector) { setPick(mine); setMessage("判定の準備ができなかった… 出した手を下から選んでね"); return; }
+      setMessage("ぽん！ そのまま手を見せてね");
+      const hand = await readHand(detector, video.current);
+      if (!alive.current) return;
+      if (!hand) { setPick(mine); setMessage("手がよく見えなかった… 下から選ぶか、もう一回勝負してね"); return; }
       judge(mine, hand);
     } catch (e) {
       stop();
