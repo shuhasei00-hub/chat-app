@@ -24,6 +24,7 @@ UNIVAPAY_APP_TOKEN=
 
 # --- マスコットのAI感想（任意。未設定なら端末内のセリフを使います）---
 GEMINI_API_KEY=
+# gemini-3.5-flash-lite を常に最優先に使用します。GEMINI_MODEL は任意の予備モデルです。
 # GEMINI_MODEL=gemini-3.7-flash
 
 # --- ④ プッシュ通知（アプリを閉じていてもメッセージ/着信/リマインダーが届く）---

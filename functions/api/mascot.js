@@ -50,8 +50,8 @@ export const onRequestPost = async ({ request, env }) => {
     if (persona) parts.push({ text: persona });
     if (said.length && !chat) parts.push({ text: `あなたが最近言ったこと（同じ言い回しや話題は避ける）: ${JSON.stringify(said)}` });
 
-    // 混雑(503)や上限(429)のときは、次のモデルで試す
-    const models = [...new Set([env.GEMINI_MODEL || "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"])];
+    // Flash-Liteを最優先にし、混雑(503)や上限(429)などのときは、次のモデルで試す
+    const models = [...new Set(["gemini-3.5-flash-lite", env.GEMINI_MODEL, "gemini-3.7-flash", "gemini-3.6-flash"].filter(Boolean))];
     let res;
     for (const model of models) {
       try {
