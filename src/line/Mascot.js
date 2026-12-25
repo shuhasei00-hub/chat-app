@@ -8,6 +8,7 @@ import { askMascot, captureFace, snapshot, toScreen } from "./mascotVision";
 import MascotPanel, { addBond, persona, todayMood } from "./MascotPanel";
 import MascotJanken from "./MascotJanken";
 import { sign } from "./mascotSign";
+import { accountSummary } from "./mascotAccount";
 
 // 画面を歩き回るマスコット。見た目は1つの SVG を毎フレーム描き直して、形と表情をなめらかに変える。
 const W = 140, H = 160, FLOOR = 150, SCALE = 0.72;
@@ -109,6 +110,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   const endPrank = useRef(null);
   const [game, setGame] = useState(false);
   const [talk, setTalk] = useState(false);
+  const [account, setAccount] = useState(() => readLocal(`mascotAccount:${user.uid}`) === "1");
   const talkLog = useRef([]), pettedAt = useRef(0);
   const faceBusy = useRef(false);
   const [menu, setMenu] = useState(false);
@@ -477,7 +479,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   if (hidden) return <button className="mascot-call" aria-label="マスコットを呼ぶ" onClick={() => toggleHidden(false)}>• –•</button>;
   return <>
     {cam && <video className="mascot-cam" aria-label="カメラ使用中" autoPlay muted playsInline ref={v => { if (v && v.srcObject !== cam) v.srcObject = cam; }} />}
-  {talk && <MascotPanel user={user} ask={ask} history={talkLog} onMood={m => feel(m, 4)} onJanken={() => { setTalk(false); setGame(true); }} onClose={() => setTalk(false)} />}
+  {talk && <MascotPanel user={user} ask={async body => ask(account && body.kind === "chat" ? { ...body, account: await accountSummary(user, db, appId) } : body)} history={talkLog} onMood={m => feel(m, 4)} onJanken={() => { setTalk(false); setGame(true); }} onClose={() => setTalk(false)} />}
   {game && <MascotJanken ask={ask} onHand={h => { pet.current.hand = h; setBubble(""); }} onResult={m => { addBond(1); setTimeout(() => feel(m, 3), 600); }} onClose={() => setGame(false)} />}
   {prank && <>
     {(prank.kind === "steps" || prank.kind === "stickers") && <div className="mascot-steps" aria-hidden="true">{Array.from({ length: prank.kind === "steps" ? 9 : 24 }, (_, i) => <span key={i} style={prank.kind === "steps" ? { left: `${10 + i * 9 + (i % 2) * 6}%`, top: `${82 - i * 8}%`, animationDelay: `${i * 0.25}s` } : { left: `${(i % 4) * 25 + (i * 7) % 12}%`, top: `${Math.floor(i / 4) * 16 + (i * 5) % 9}%`, fontSize: 72, animationDelay: `${i * 0.08}s` }}>{prank.kind === "steps" ? "🐾" : "🍙"}</span>)}</div>}
@@ -505,6 +507,10 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
         if (!mischief && !window.confirm("オンにすると、マスコットがときどきいたずらします。大きくなって画面をふさぐ、短いテキストファイルをダウンロードする、通話中にあなたのカメラを5秒ほどオフにする（相手にも映らなくなります）などです。オンにしますか？")) return;
         writeLocal("mascotPrank", mischief ? "" : "1"); setMischief(!mischief); setMenu(false);
       }}>いたずら: {mischief ? "ON" : "OFF"}</button>
+      <button aria-pressed={account} onClick={() => {
+        if (!account && !window.confirm("オンにすると、「話す」で話しかけたときに、あなたの名前・誕生日・コイン残高・友だちの名前・予定・投稿・最近のトーク（友だちの発言も含む）が Google の Gemini に送られます。無料枠では製品改善に使われることがあります。オンにしますか？")) return;
+        writeLocal(`mascotAccount:${user.uid}`, account ? "" : "1"); setAccount(!account); setMenu(false);
+      }}>アカウント参照: {account ? "ON" : "OFF"}</button>
       <button onClick={() => { setMenu(false); setBubble(""); setTalk(true); }}>話す・遊ぶ</button>
       <button onClick={() => { setMenu(false); setTalk(false); setBubble(""); endPrank.current?.(); setGame(true); }}>じゃんけん</button>
       <button onClick={async () => {
