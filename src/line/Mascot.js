@@ -6,6 +6,7 @@ import { randomLine, reactTo } from "./mascotBrain";
 import { describe, findWatched, look as sightOf } from "./mascotEyes";
 import { askMascot, captureFace, snapshot, toScreen } from "./mascotVision";
 import MascotPanel, { addBond, persona, todayMood } from "./MascotPanel";
+import MascotJanken from "./MascotJanken";
 
 // 画面を歩き回るマスコット。見た目は1つの SVG を毎フレーム描き直して、形と表情をなめらかに変える。
 const W = 140, H = 160, FLOOR = 150, SCALE = 0.72;
@@ -62,6 +63,14 @@ function face(mood, cy, s, blink, gx, gy, time) {
   }
 }
 
+// じゃんけんの手（手のひらと指を、ふちどり線で描く）
+function hand(kind, x, y) {
+  const fingers = { rock: [], scissors: [[-6, -23], [8, -22]], paper: [[-19, -10], [-10, -21], [0, -24], [10, -21], [18, -13]] }[kind];
+  const line = (w, color) => fingers.map(([dx, dy]) => `<path d="M0 0L${dx} ${dy}" stroke="${color}" stroke-width="${w}" stroke-linecap="round"/>`).join("");
+  return `<g transform="translate(${x} ${y})">${line(12, INK)}<circle r="13" fill="#fff" stroke="${INK}" stroke-width="3.5"/>${line(6, "#fff")}`
+    + (kind === "paper" ? "" : `<path d="M-8-3q3-5 6 0q3-5 6 0q3-4 6 1M-9 5q6 5 13 0" fill="none" stroke="${INK}" stroke-width="2.5" stroke-linecap="round"/>`) + "</g>";
+}
+
 function draw(p, time) {
   const s = p.shape, walking = p.action === "walk", held = p.action === "held";
   const breathe = Math.sin(time * 2.2) * 1.2;
@@ -89,10 +98,11 @@ function draw(p, time) {
     return `<path d="M${x} ${y}q${side * 16} ${ey * 0.15} ${ex} ${ey}" fill="none" stroke="${INK}" stroke-width="11" stroke-linecap="round"/><path d="M${x} ${y}q${side * 16} ${ey * 0.15} ${ex} ${ey}" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>`;
   };
   return `<g transform="translate(70 ${FLOOR}) scale(${(p.zoom || 1).toFixed(3)}) translate(-70 ${-FLOOR})"><ellipse cx="70" cy="${FLOOR + 3}" rx="${(s.w / 2) * (1 - hop / 60)}" ry="4" fill="#000" opacity=".12"/>`
-    + arm(-1) + arm(1) + leg(-1) + leg(1)
+    + arm(-1) + (p.hand ? "" : arm(1)) + leg(-1) + leg(1)
     + `<path d="${bodyPath(shape, cy, time)}" fill="${p.prank ? "#d8b4fe" : "#fff"}" ${stroke}/>`
     + (p.prank ? [-1, 1].map(side => `<path d="M${70 + side * 10} ${cy - s.h / 2 + 2}l${side * 16} -20l${side * 4} 24Z" fill="#7c3aed" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>`).join("") : "")
-    + face(p.prank ? "laugh" : p.mood, cy, shape, p.blink, p.gx, p.gy, time) + "</g>";
+    + face(p.prank ? "laugh" : p.mood, cy, shape, p.blink, p.gx, p.gy, time)
+    + (p.hand ? `<path d="M${70 + s.w / 2} ${cy + 8}Q116 ${cy + 28} 126 ${cy + 6}" fill="none" stroke="${INK}" stroke-width="11" stroke-linecap="round"/>` + `<g transform="translate(126 ${cy + 4}) scale(1.35)">${hand(p.hand, 0, 0)}</g>` : "") + "</g>";
 }
 
 export default function Mascot({ user, db, appId, view, chatId, inCall, blocked }) {
@@ -104,6 +114,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   const [mischief, setMischief] = useState(() => readLocal("mascotPrank") === "1");
   const [prank, setPrank] = useState(""); // いたずら中の説明（空ならしていない）
   const endPrank = useRef(null);
+  const [game, setGame] = useState(false);
   const [talk, setTalk] = useState(false);
   const talkLog = useRef([]), pettedAt = useRef(0);
   const faceBusy = useRef(false);
@@ -111,7 +122,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   const [bubble, setBubble] = useState("");
   const root = useRef(null), svg = useRef(null);
   const ctx = useRef({});
-  ctx.current = { view, chatId, inCall, menu, ai, user, blocked, hidden, face, eyes, talk };
+  ctx.current = { view, chatId, inCall, menu, ai, user, blocked, hidden, face, eyes, talk, game };
   const pet = useRef(null);
   if (!pet.current) pet.current = {
     x: null, y: null, tx: 0, ty: 0, action: "idle", until: 0, mood: "neutral", moodUntil: 0,
@@ -157,7 +168,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   // カメラで表情を見る（オンにした人だけ。撮っている間はプレビューを表示）
   const lookAtFace = async manual => {
     const c = ctx.current, p = pet.current;
-    if (faceBusy.current || c.hidden || c.inCall || document.hidden) return;
+    if (faceBusy.current || c.hidden || c.inCall || c.game || document.hidden) return;
     faceBusy.current = true;
     try {
       p.action = "stare"; p.until = p.now + 4; feel("stare", 4);
@@ -181,7 +192,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   // いたずら: 通話中は自分のカメラを数秒隠す（オフにするだけで、勝手にオンにはしない）。それ以外は足あと
   const playPrank = () => {
     const c = ctx.current, p = pet.current;
-    if (c.hidden || c.menu || c.talk || document.hidden || endPrank.current) return;
+    if (c.hidden || c.menu || c.talk || c.game || document.hidden || endPrank.current) return;
     if (document.activeElement?.matches?.("input, textarea")) return; // 文字入力中は邪魔しない
     const button = c.inCall && document.querySelector('[data-call-video][data-camera-on="true"]');
     const kinds = ["giant", "steps", "stickers"];
@@ -336,12 +347,13 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
       if (p.x === null) { p.x = a.right - 20; p.y = a.bottom; }
       if (p.now > p.scanAt) { p.scanAt = p.now + 0.35; watchScreen(); }
       // たまに立ち止まって、こっちをじっと見る
-      if (p.now > p.nextStare && !p.drag && !ctx.current.menu && p.now > p.moodUntil) {
+      if (ctx.current.game) { p.action = "idle"; p.until = p.now + 1; p.mood = "stare"; p.moodUntil = p.now + 0.5; p.target = SHAPES.normal; }
+      else if (p.now > p.nextStare && !p.drag && !ctx.current.menu && p.now > p.moodUntil) {
         p.action = "stare"; p.target = SHAPES.normal; p.until = p.now + rand(2.2, 3.5);
         feel("stare", p.until - p.now);
         p.nextStare = p.now + rand(18, 40);
       }
-      p.zoom += ((p.giant ? Math.min(window.innerWidth, window.innerHeight) / 85 : p.action === "stare" && p.mood === "stare" ? 1.3 : 1) - p.zoom) * (1 - Math.exp(-dt * 5));
+      p.zoom += ((ctx.current.game ? 2.6 : p.giant ? Math.min(window.innerWidth, window.innerHeight) / 85 : p.action === "stare" && p.mood === "stare" ? 1.3 : 1) - p.zoom) * (1 - Math.exp(-dt * 5));
       if (p.action !== "held") {
         if (p.action === "walk") {
           const dx = p.tx - p.x, dy = p.ty - p.y, d = Math.hypot(dx, dy), v = 55 * dt;
@@ -371,7 +383,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
       if (p.now > p.waveUntil) p.wave = false;
       const el = root.current;
       if (el && svg.current) {
-        const [px, py] = p.giant ? [window.innerWidth / 2, window.innerHeight * 0.85] : [p.x, p.y];
+        const [px, py] = ctx.current.game ? [window.innerWidth / 2, Math.max(270, window.innerHeight - 340)] : p.giant ? [window.innerWidth / 2, window.innerHeight * 0.85] : [p.x, p.y];
         el.style.transform = `translate(${px.toFixed(1)}px,${py.toFixed(1)}px)`;
         el.style.setProperty("--shift", `${clamp(p.x, 100, window.innerWidth - 100) - p.x}px`);
         svg.current.innerHTML = draw(p, p.now);
@@ -467,12 +479,13 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
     comment(randomLine(p.pokes.length >= 4 ? "angry" : "poke"), p.pokes.length >= 4 ? "何度も続けてつつかれた" : "指でつつかれた");
     setMenu(m => !m);
   };
-  const toggleHidden = value => { writeLocal("mascotHidden", value ? "1" : ""); setHidden(value); setMenu(false); setBubble(""); };
+  const toggleHidden = value => { writeLocal("mascotHidden", value ? "1" : ""); setHidden(value); setMenu(false); setBubble(""); setGame(false); setTalk(false); };
 
   if (hidden) return <button className="mascot-call" aria-label="マスコットを呼ぶ" onClick={() => toggleHidden(false)}>• –•</button>;
   return <>
     {cam && <video className="mascot-cam" aria-label="カメラ使用中" autoPlay muted playsInline ref={v => { if (v && v.srcObject !== cam) v.srcObject = cam; }} />}
-  {talk && <MascotPanel user={user} ask={ask} history={talkLog} onMood={m => feel(m, 4)} onClose={() => setTalk(false)} />}
+  {talk && <MascotPanel user={user} ask={ask} history={talkLog} onMood={m => feel(m, 4)} onJanken={() => { setTalk(false); setGame(true); }} onClose={() => setTalk(false)} />}
+  {game && <MascotJanken ask={ask} onHand={h => { pet.current.hand = h; setBubble(""); }} onResult={m => { addBond(1); setTimeout(() => feel(m, 3), 600); }} onClose={() => setGame(false)} />}
   {prank && <>
     {(prank.kind === "steps" || prank.kind === "stickers") && <div className="mascot-steps" aria-hidden="true">{Array.from({ length: prank.kind === "steps" ? 9 : 24 }, (_, i) => <span key={i} style={prank.kind === "steps" ? { left: `${10 + i * 9 + (i % 2) * 6}%`, top: `${82 - i * 8}%`, animationDelay: `${i * 0.25}s` } : { left: `${(i % 4) * 25 + (i * 7) % 12}%`, top: `${Math.floor(i / 4) * 16 + (i * 5) % 9}%`, fontSize: 72, animationDelay: `${i * 0.08}s` }}>{prank.kind === "steps" ? "🐾" : "🍙"}</span>)}</div>}
     <button className="mascot-prank" onClick={() => endPrank.current?.()}>😈 いたずら中：{prank.note}（エラーではありません）<b>やめて</b></button>
@@ -500,6 +513,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
         writeLocal("mascotPrank", mischief ? "" : "1"); setMischief(!mischief); setMenu(false);
       }}>いたずら: {mischief ? "ON" : "OFF"}</button>
       <button onClick={() => { setMenu(false); setBubble(""); setTalk(true); }}>話す・遊ぶ</button>
+      <button onClick={() => { setMenu(false); setTalk(false); setBubble(""); endPrank.current?.(); setGame(true); }}>じゃんけん</button>
       <button onClick={async () => {
         setMenu(false);
         say({ mood: "neutral", text: "AIに聞いてみるね…" });

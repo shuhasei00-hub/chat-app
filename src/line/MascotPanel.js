@@ -12,9 +12,7 @@ export const todayMood = () => MOODS[Math.floor((Date.now() - new Date().getTime
 const level = () => [...LEVELS].reverse().find(([min]) => bond() >= min)[1];
 export const persona = () => `今日の性格は${todayMood()}。相手との関係は${level()}`;
 
-const HANDS = ["✊", "✌️", "✋"];
-
-export default function MascotPanel({ user, ask, history, onMood, onClose }) {
+export default function MascotPanel({ user, ask, history, onMood, onJanken, onClose }) {
   const [log, setLog] = useState(history.current);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -38,13 +36,6 @@ export default function MascotPanel({ user, ask, history, onMood, onClose }) {
       if (reply.remind) setRemind(reply.remind);
     } catch (e) { push(false, `うまく話せなかった… ${e.message}`); }
     setBusy(false);
-  };
-
-  const janken = mine => {
-    const theirs = Math.floor(Math.random() * 3), result = (theirs - mine + 3) % 3;
-    push(true, `じゃんけん ${HANDS[mine]}`);
-    push(false, `${HANDS[theirs]}！ ${["あいこだね", "きみの勝ち！くやしい〜", "ぼくの勝ち！えへへ"][result]}`);
-    addBond(1); onMood(["surprised", "sad", "laugh"][result]);
   };
 
   const register = async () => {
@@ -82,7 +73,7 @@ export default function MascotPanel({ user, ask, history, onMood, onClose }) {
     <div className="mp-row">
       <button disabled={busy} onClick={() => send("しりとりしよう。きみから始めて")}>しりとり</button>
       <button disabled={busy} onClick={() => send("クイズを1問出して。答えは私が答えるまで言わないで")}>クイズ</button>
-      {HANDS.map((h, i) => <button key={h} disabled={busy} aria-label={`じゃんけん ${h}`} onClick={() => janken(i)}>{h}</button>)}
+      <button onClick={onJanken}>じゃんけん</button>
     </div>
     <div className="mp-row">
       {Speech && <button onClick={listen} aria-label="声で入力">🎤</button>}
