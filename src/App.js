@@ -25,6 +25,7 @@ import ChatTools from "./line/ChatTools";
 import { MessageActions, useFavorites, useReadingPosition } from "./line/ChatActions";
 import CallTools from "./line/CallTools";
 import CallFun from "./line/CallFun";
+import Mascot from "./line/Mascot";
 import useChatDraft from "./line/useChatDraft";
 import ToolboxView from "./line/ToolboxView";
 import { ChatVideo, useChatMedia } from "./line/ChatMedia";
@@ -1193,7 +1194,7 @@ const toggleScreenShare = async () => {
     ] });
   }
   return /* @__PURE__ */ jsxs("div", { ref: mediaRootRef, className: "fixed inset-0 z-[1000] bg-black flex flex-col animate-in fade-in", style: { backgroundImage: backgroundUrl ? `url(${backgroundUrl})` : "none", backgroundSize: "cover" }, children: [
-      jsx(CallFun, { db, appId, chatId, sessionId, uid: user.uid }),
+      jsx(CallFun, { db, appId, chatId, sessionId, uid: user.uid, blocked: room?.profile?.blockedUsers }),
       jsx(CallTools, { uid: user.uid, chatId, room, pcRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }),
     /* @__PURE__ */ jsxs("div", { className: "call-media min-h-0 relative flex-1 flex items-center justify-center backdrop-blur-md bg-black/30", children: [
       /* @__PURE__ */ jsx("audio", { "data-call-remote": true, ref: remoteAudioRef, autoPlay: true, playsInline: true, className: "hidden" }),
@@ -1206,20 +1207,20 @@ const toggleScreenShare = async () => {
         /* @__PURE__ */ jsx(Volume2, { className: "w-4 h-4 inline mr-1" }),
         "\u97F3\u58F0\u3092\u518D\u751F"
             ] }),
-      /* @__PURE__ */ videoMode && jsx("button", { "aria-label": "\u30ab\u30e1\u30e9\u5207\u66ff", "data-call-camera": true, onClick: switchCamera, disabled: !videoMode || isVideoOff || isScreenSharing, className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!videoMode || isVideoOff || isScreenSharing ? "bg-gray-700/50 text-white/50" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: /* @__PURE__ */ jsx(RefreshCcw, { className: "w-6 h-6" }) }),
-      /* @__PURE__ */ videoMode && jsx("button", { "aria-label": "\u753b\u9762\u5171\u6709", "data-call-screen": true, onClick: toggleScreenShare, disabled: !videoMode || (isVideoOff && !isScreenSharing), className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!videoMode || isVideoOff ? "bg-gray-700/50 text-white/50" : isScreenSharing ? "bg-green-500 text-white hover:bg-green-600" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isScreenSharing ? /* @__PURE__ */ jsx(ScreenShareOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(ScreenShare, { className: "w-6 h-6" }) }),
       videoMode && /* @__PURE__ */ jsxs("div", { className: "absolute top-4 right-4 w-32 h-48 bg-black rounded-xl overflow-hidden border-2 border-white shadow-lg transition-all", children: [
         /* @__PURE__ */ jsx("video", { ref: localVideoRef, autoPlay: true, playsInline: true, muted: true, className: "w-full h-full object-cover", style: { filter: getFilterStyle(activeEffect) } }),
         activeEffect && activeEffect !== "Normal" && /* @__PURE__ */ jsx("div", { className: "absolute bottom-1 left-1 bg-black/50 text-white text-[8px] px-1 rounded", children: activeEffect })
       ] })
     ] }),
-    /* @__PURE__ */ jsxs("div", { className: "relative z-[1003] h-24 bg-black/80 flex items-center justify-center gap-8 pb-6 backdrop-blur-lg", children: [
-      /* @__PURE__ */ jsx("button", { onClick: toggleMute, className: `p-4 rounded-full transition-all ${isMuted ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"}`, children: isMuted ? /* @__PURE__ */ jsx(MicOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Mic, { className: "w-6 h-6" }) }),
-      /* @__PURE__ */ jsxs("button", { onClick: onEndCall, className: "p-4 rounded-full bg-red-600 text-white shadow-lg hover:bg-red-700 transform hover:scale-110 transition-all flex flex-col items-center justify-center gap-1", children: [
+    /* @__PURE__ */ jsxs("div", { className: "relative z-[1003] h-24 bg-black/80 flex items-center justify-center gap-2 sm:gap-6 pb-6 backdrop-blur-lg", children: [
+      /* @__PURE__ */ jsx("button", { onClick: toggleMute, "aria-label": "マイクのオン・オフ", className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full flex items-center justify-center transition-all ${isMuted ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"}`, children: isMuted ? /* @__PURE__ */ jsx(MicOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Mic, { className: "w-6 h-6" }) }),
+      /* @__PURE__ */ videoMode && jsx("button", { "aria-label": "\u30ab\u30e1\u30e9\u5207\u66ff", "data-call-camera": true, onClick: switchCamera, disabled: !videoMode || isVideoOff || isScreenSharing, className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!videoMode || isVideoOff || isScreenSharing ? "bg-gray-700/50 text-white/50" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: /* @__PURE__ */ jsx(RefreshCcw, { className: "w-6 h-6" }) }),
+      /* @__PURE__ */ videoMode && jsx("button", { "aria-label": "\u753b\u9762\u5171\u6709", "data-call-screen": true, onClick: toggleScreenShare, disabled: !videoMode || (isVideoOff && !isScreenSharing), className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${!videoMode || isVideoOff ? "bg-gray-700/50 text-white/50" : isScreenSharing ? "bg-green-500 text-white hover:bg-green-600" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isScreenSharing ? /* @__PURE__ */ jsx(ScreenShareOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(ScreenShare, { className: "w-6 h-6" }) }),
+      /* @__PURE__ */ jsxs("button", { onClick: onEndCall, className: "w-16 h-16 sm:w-20 sm:h-20 shrink-0 rounded-full bg-red-600 text-white shadow-lg hover:bg-red-700 transform hover:scale-110 transition-all flex flex-col items-center justify-center gap-1", children: [
         /* @__PURE__ */ jsx(PhoneOff, { className: "w-8 h-8" }),
         /* @__PURE__ */ jsx("span", { className: "text-[10px] font-bold", children: "\u7D42\u4E86" })
       ] }),
-      /* @__PURE__ */ jsx("button", { onClick: toggleVideo, disabled: cameraBusy, "data-call-video": true, "aria-label": videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", title: videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", className: `p-4 rounded-full transition-all ${isVideoOff ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"}`, children: isVideoOff ? /* @__PURE__ */ jsx(VideoOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Video, { className: "w-6 h-6" }) })
+      /* @__PURE__ */ jsx("button", { onClick: toggleVideo, disabled: cameraBusy, "data-call-video": true, "aria-label": videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", title: videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full flex items-center justify-center transition-all ${isVideoOff ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"}`, children: isVideoOff ? /* @__PURE__ */ jsx(VideoOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Video, { className: "w-6 h-6" }) })
     ] })
   ] });
 };
@@ -1623,7 +1624,7 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
   }
 
   return /* @__PURE__ */ jsxs("div", { ref: mediaRootRef, className: "fixed inset-0 z-[1000] bg-black flex flex-col", children: [
-      jsx(CallFun, { db, appId, chatId, sessionId, uid: user.uid }),
+      jsx(CallFun, { db, appId, chatId, sessionId, uid: user.uid, blocked: room?.profile?.blockedUsers }),
       jsx(CallTools, { uid: user.uid, chatId, room, pcsRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }),
       tiles.length === 1 && jsx("audio", { "data-call-remote": true }, "audio-idle"),
       tiles.filter((t) => !t.isLocal).map((t) => jsx("audio", { "data-call-remote": true, autoPlay: true, playsInline: true, ref: (el) => {
@@ -2337,7 +2338,7 @@ const MessageItem = React.memo(({ m, lastVideo, user, sender, starred, onStar, n
         ] }),
         m.type === "video" && jsx(ChatVideo, { message: m, media, isMe, dim: showMenu }),
         m.type === "image" && jsxs("div", { className: "relative", children: [
-          finalSrc ? jsx("img", { src: finalSrc, className: `max-w-full rounded-xl border border-white/50 shadow-md ${showMenu ? "brightness-50 transition-all" : ""} ${isShowingPreview ? "opacity-80 blur-[1px]" : ""}`, loading: "lazy" }) : jsx("div", { className: "min-w-[150px] min-h-[100px] bg-gray-100 rounded-xl" }),
+          finalSrc ? jsx("img", { "data-watch": true, src: finalSrc, className: `max-w-full rounded-xl border border-white/50 shadow-md ${showMenu ? "brightness-50 transition-all" : ""} ${isShowingPreview ? "opacity-80 blur-[1px]" : ""}`, loading: "lazy" }) : jsx("div", { className: "min-w-[150px] min-h-[100px] bg-gray-100 rounded-xl" }),
           isShowingPreview && jsx("div", { className: "absolute bottom-2 right-2 bg-black/60 text-white text-[9px] px-2 py-0.5 rounded-full", children: media.error ? jsx("button", { onClick: media.retry, children: "再読み込み" }) : isMe && m.isUploading ? "送信中..." : "受信中..." })
         ] }),
         m.type === "audio" && /* @__PURE__ */ jsx("div", { className: "flex items-center gap-2 py-1 px-1", children: loading ? /* @__PURE__ */ jsx(Loader2, { className: "animate-spin w-4 h-4 text-gray-400" }) : /* @__PURE__ */ jsx("audio", { src: mediaSrc || "", controls: true, className: "h-8 max-w-[200px]" }) }),
@@ -2578,7 +2579,7 @@ useEffect(() => {
     ] }),
     /* @__PURE__ */ jsx("div", { className: "text-sm mb-3 whitespace-pre-wrap", children: post.content }),
     (mediaSrc || isLoadingMedia) && /* @__PURE__ */ jsxs("div", { className: "mb-3 bg-gray-50 rounded-2xl flex items-center justify-center min-h-[100px] relative overflow-hidden", children: [
-      isLoadingMedia ? /* @__PURE__ */ jsx(Loader2, { className: "animate-spin w-5 h-5" }) : post.mediaType === "video" ? /* @__PURE__ */ jsx("video", { src: mediaSrc || "", className: "w-full rounded-2xl max-h-96 bg-black cursor-zoom-in", controls: true, playsInline: true, preload: "metadata", onError: () => setMediaError(true), onClick: () => mediaSrc && setPostPreview({ src: mediaSrc, type: "video" }) }) : /* @__PURE__ */ jsx("img", { src: mediaSrc || "", className: "w-full rounded-2xl max-h-96 object-cover cursor-zoom-in", loading: "lazy", onError: () => setMediaError(true), onClick: () => mediaSrc && setPostPreview({ src: mediaSrc, type: "image" }) }),
+      isLoadingMedia ? /* @__PURE__ */ jsx(Loader2, { className: "animate-spin w-5 h-5" }) : post.mediaType === "video" ? /* @__PURE__ */ jsx("video", { "data-watch": true, src: mediaSrc || "", className: "w-full rounded-2xl max-h-96 bg-black cursor-zoom-in", controls: true, playsInline: true, preload: "metadata", onError: () => setMediaError(true), onClick: () => mediaSrc && setPostPreview({ src: mediaSrc, type: "video" }) }) : /* @__PURE__ */ jsx("img", { "data-watch": true, src: mediaSrc || "", className: "w-full rounded-2xl max-h-96 object-cover cursor-zoom-in", loading: "lazy", onError: () => setMediaError(true), onClick: () => mediaSrc && setPostPreview({ src: mediaSrc, type: "image" }) }),
       mediaError && /* @__PURE__ */ jsxs("div", { className: "absolute inset-0 bg-black/40 flex flex-col items-center justify-center gap-3", children: [
         /* @__PURE__ */ jsx("div", { className: "text-white text-xs font-black", children: "読み込みに失敗しました" }),
         /* @__PURE__ */ jsxs("button", { onClick: (e) => { e.stopPropagation(); reloadMedia(); }, className: "px-4 py-2 rounded-full bg-white text-gray-900 text-xs font-black shadow", children: [/* @__PURE__ */ jsx(RefreshCcw, { className: "w-4 h-4 inline mr-1" }), "再読み込み"] })
@@ -2608,7 +2609,7 @@ useEffect(() => {
     ] }),
     postPreview && /* @__PURE__ */ jsxs("div", { className: "fixed inset-0 z-[1200] bg-black/95 flex items-center justify-center p-4", onClick: () => setPostPreview(null), children: [
       /* @__PURE__ */ jsx("button", { className: "absolute top-5 right-5 text-white p-2 rounded-full bg-white/20", onClick: () => setPostPreview(null), children: /* @__PURE__ */ jsx(X, { className: "w-6 h-6" }) }),
-      postPreview.type === "video" ? /* @__PURE__ */ jsx("video", { src: postPreview.src, controls: true, autoPlay: true, className: "max-w-full max-h-[88vh] rounded-xl bg-black", onClick: (e) => e.stopPropagation() }) : /* @__PURE__ */ jsx("img", { src: postPreview.src, className: "max-w-full max-h-[88vh] object-contain rounded-xl", onClick: (e) => e.stopPropagation() })
+      postPreview.type === "video" ? /* @__PURE__ */ jsx("video", { "data-watch": true, src: postPreview.src, controls: true, autoPlay: true, className: "max-w-full max-h-[88vh] rounded-xl bg-black", onClick: (e) => e.stopPropagation() }) : /* @__PURE__ */ jsx("img", { "data-watch": true, src: postPreview.src, className: "max-w-full max-h-[88vh] object-contain rounded-xl", onClick: (e) => e.stopPropagation() })
     ] })
   ] });
 };
@@ -8427,6 +8428,7 @@ const leaveGroupCall = async (chatId, sessionId, { forceClear = false } = {}) =>
         ] })
       ] }) }),
       /* @__PURE__ */ jsx(AlarmWatcher, {}),
+      user && jsx(Mascot, { user, db, appId, view, chatId: view === "chatroom" && !activeCall ? activeChatId : null, inCall: !!activeCall && effectiveCallPhase === "inCall", blocked: profile?.blockedUsers }),
       user && /* @__PURE__ */ jsx(RingSync, { db, appId, uid: user.uid }),
       user && /* @__PURE__ */ jsx(LaunchNotifier, { user, profile, chats, mutedChats, hiddenChats: profile?.hiddenChats, setView, setActiveChatId, allUsers, db, appId, showNotification }),
       user && /* @__PURE__ */ jsx(PaymentWatcher, { user, db, appId, setView, showNotification }),

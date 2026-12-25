@@ -22,6 +22,10 @@ KOMOJU_PAYMENT_TYPES=konbini,pay_easy
 UNIVAPAY_SECRET=
 UNIVAPAY_APP_TOKEN=
 
+# --- マスコットのAI感想（任意。未設定なら端末内のセリフを使います）---
+GEMINI_API_KEY=
+# GEMINI_MODEL=gemini-3.7-flash
+
 # --- ④ プッシュ通知（アプリを閉じていてもメッセージ/着信/リマインダーが届く）---
 # 鍵は `npm run vapid` で生成できます。PUBLIC は省略可（PRIVATE から復元）、PRIVATE は秘密（シークレットに登録）。
 VAPID_PUBLIC_KEY=

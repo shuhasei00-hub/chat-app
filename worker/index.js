@@ -18,6 +18,7 @@ import { onRequestPost as hookReceive } from "../functions/api/hooks/[token].js"
 import { onRequestPost as reminders } from "../functions/api/reminders.js";
 import { onRequestGet as ogp } from "../functions/api/ogp.js";
 import { onRequestGet as tools } from "../functions/api/tools/[name].js";
+import { onRequestPost as mascot } from "../functions/api/mascot.js";
 import { processReminders } from "../functions/_lib/cron.js";
 
 const json = (data, status = 200) =>
@@ -41,6 +42,7 @@ const ROUTES = [
   ["POST", /^\/api\/hooks\/([a-f0-9]{32})$/, (c, m) => hookReceive({ ...c, params: { token: m[1] } })],
   ["POST", "/api/reminders", reminders],
   ["GET", "/api/ogp", ogp],
+  ["POST", "/api/mascot", mascot],
   ["GET", /^\/api\/tools\/([a-z]+)$/, (c, m) => tools({ ...c, params: { name: m[1] } })],
 ];
 

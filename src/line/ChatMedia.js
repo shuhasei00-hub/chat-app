@@ -59,7 +59,7 @@ export function ChatVideo({ message, media, isMe, dim }) {
   const loading = isUploading ? (isMe ? "動画を送信中…" : "動画を受信中…") : "動画を読み込み中…";
   return <div ref={container} className="relative">
     {src && !unplayable ?
-      <video src={src} poster={preview || undefined} controls playsInline preload="metadata"
+      <video data-watch src={src} poster={preview || undefined} controls playsInline preload="metadata"
         className={`max-w-full rounded-xl border border-white/50 shadow-md bg-black ${dim ? "brightness-50" : ""}`}
         onClick={e => e.stopPropagation()} onError={() => setUnplayable(true)} /> :
       <div className="relative rounded-xl overflow-hidden bg-black text-white min-h-[110px] min-w-[160px] flex items-center justify-center">

@@ -13,9 +13,6 @@ body {
 }
 
 .call-media > video { position:absolute; inset:0; min-width:0; }
-.call-media [data-call-camera], .call-media [data-call-screen] { position:absolute; right:12px; z-index:1; }
-.call-media [data-call-camera] { bottom:80px; }
-.call-media [data-call-screen] { bottom:12px; }
 .call-tools-launch { position:absolute; left:12px; bottom:112px; z-index:1004; display:flex; align-items:center; gap:8px; flex-wrap:wrap; max-width:calc(100% - 96px); color:white; font-size:11px; }
 .call-tools-launch > span, .call-tools-launch > button { background:rgba(17,24,39,.85); padding:8px 10px; border-radius:20px; }
 .call-tools-launch > button { display:flex; align-items:center; gap:5px; }
@@ -63,7 +60,35 @@ body {
 .call-board-area { flex:1; min-height:0; container-type:size; display:flex; align-items:center; justify-content:center; }
 .call-board-area canvas { width:min(100cqw,75cqh); aspect-ratio:3/4; background:#fff; border-radius:12px; touch-action:none; cursor:crosshair; }
 /* エフェクト選択バーは通話画面より手前にあるので、お絵かき中は隠し、左上のボタンは下にずらす */
-body:has(.call-board) .call-effect-bar { display:none; }
+body:has(.call-board) .call-effect-bar, body:has(.call-watch) .call-effect-bar { display:none; }
 body:has(.call-effect-bar) .call-fun-launch { top:72px; }
 /* 映像の左右反転（通話の便利機能で切り替え） */
 .call-flip-self video:not([data-call-remote]), .call-flip-remote video[data-call-remote] { transform:scaleX(-1); }
+
+/* マスコット。つかむ部分以外は下の画面をそのまま押せる */
+.mascot { position:fixed; left:0; top:0; width:0; height:0; z-index:1600; pointer-events:none; will-change:transform; }
+.mascot svg { position:absolute; left:-50px; top:-108px; overflow:visible; max-width:none; }
+.mascot-hit { position:absolute; left:-28px; top:-82px; width:56px; height:84px; pointer-events:auto; touch-action:none; cursor:grab; background:transparent; }
+.mascot-hit:active { cursor:grabbing; }
+.mascot-bubble, .mascot-menu { position:absolute; bottom:104px; left:var(--shift,0px); transform:translateX(-50%); width:max-content; max-width:180px; background:#fff; color:#111827; border:2px solid #1f2421; border-radius:14px; font-size:12px; font-weight:700; box-shadow:0 4px 12px #0003; }
+.mascot-bubble { padding:7px 11px; }
+.mascot-menu { bottom:auto; top:8px; display:flex; flex-wrap:wrap; justify-content:center; width:240px; max-width:240px; overflow:hidden; pointer-events:auto; }
+.mascot-menu button { padding:9px 10px; white-space:nowrap; }
+.mascot-menu button + button { border-left:1px solid #e5e7eb; }
+.mascot-call { position:fixed; right:0; top:45%; z-index:1600; background:#fff; color:#1f2421; border:2px solid #1f2421; border-right:0; border-radius:14px 0 0 14px; padding:10px 8px; font-size:11px; font-weight:900; }
+
+/* 通話中の「一緒に見る」 */
+.call-watch { position:absolute; inset:0 0 96px; z-index:1100; display:flex; flex-direction:column; gap:8px; padding:10px; background:#111827; color:#fff; font-size:12px; }
+.call-watch header, .call-watch nav { display:flex; align-items:center; gap:8px; }
+.call-watch header strong { margin-right:auto; font-size:14px; }
+.call-watch header button, .call-watch nav button, .call-watch-tap { padding:8px 12px; border-radius:16px; background:#374151; font-weight:700; }
+.call-watch nav button[aria-pressed="true"] { background:#06c755; }
+.call-watch-list { flex:1; min-height:0; overflow-y:auto; display:grid; grid-template-columns:repeat(auto-fill,minmax(100px,1fr)); gap:8px; align-content:start; }
+.call-watch-list button { display:flex; flex-direction:column; align-items:center; gap:4px; background:#1f2937; border-radius:12px; padding:6px; min-width:0; }
+.call-watch-list img, .call-watch-list span { width:100%; height:84px; object-fit:cover; border-radius:8px; display:flex; align-items:center; justify-content:center; font-size:32px; }
+.call-watch-list small { width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.call-watch-stage { flex:1; min-height:0; position:relative; display:flex; align-items:center; justify-content:center; }
+.call-watch-stage > video, .call-watch-stage > img { width:100%; height:100%; object-fit:contain; }
+.call-watch-tap { position:absolute; background:#06c755; }
+
+.mascot-cam { position:fixed; top:calc(env(safe-area-inset-top, 0px) + 8px); right:8px; width:96px; height:128px; object-fit:cover; transform:scaleX(-1); border:3px solid #e5383b; border-radius:14px; }

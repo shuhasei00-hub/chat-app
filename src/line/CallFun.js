@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { addDoc, deleteDoc, onSnapshot, query, where } from "firebase/firestore";
-import { Eraser, Pencil, SmilePlus, Trash2, X } from "lucide-react";
+import { Eraser, Pencil, SmilePlus, Trash2, Tv, X } from "lucide-react";
 import { dataCol } from "./common";
+import CallWatch from "./CallWatch";
 
 // 通話中のリアクションと「一緒にお絵かき」。通話の接続はそのままで、Firestore 経由で共有する。
 const EMOJIS = ["👏", "❤️", "😂", "😮", "👍", "🎉"];
@@ -20,7 +21,9 @@ function paint(ctx, { points, color, width }) {
   ctx.stroke();
 }
 
-export default function CallFun({ db, appId, chatId, sessionId, uid }) {
+export default function CallFun({ db, appId, chatId, sessionId, uid, blocked }) {
+  const [watch, setWatch] = useState(null);
+  const [watching, setWatching] = useState(false);
   const [picker, setPicker] = useState(false);
   const [board, setBoard] = useState(false);
   const [floating, setFloating] = useState([]);
@@ -43,6 +46,7 @@ export default function CallFun({ db, appId, chatId, sessionId, uid }) {
     timers.current.add(id);
   };
   const float = (id, emoji) => {
+    window.dispatchEvent(new CustomEvent("mascot-event", { detail: "reaction" }));
     setFloating(list => [...list.slice(-19), { id, emoji, left: 10 + Math.random() * 75 }]);
     later(() => setFloating(list => list.filter(x => x.id !== id)), 2600);
   };
@@ -59,7 +63,9 @@ export default function CallFun({ db, appId, chatId, sessionId, uid }) {
         const data = d.data();
         const fresh = !seen.has(d.id);
         seen.add(d.id);
-        if (data.kind === "stroke") {
+        if (data.kind === "watch") {
+          setWatch(data);
+        } else if (data.kind === "stroke") {
           refs.current.set(d.id, d.ref);
           next.push(data);
           if (fresh && data.uid !== uid) newStroke = true;
@@ -69,11 +75,19 @@ export default function CallFun({ db, appId, chatId, sessionId, uid }) {
       });
       first = false;
       setStrokes(next.sort((a, b) => a.at - b.at));
-      if (newStroke && !boardOpen.current) setUnseen(true);
+      if (newStroke && !boardOpen.current) {
+        setUnseen(true);
+        window.dispatchEvent(new CustomEvent("mascot-event", { detail: "draw" }));
+      }
     }, () => setError("リアクションとお絵かきを受信できません。"));
     const pending = timers.current;
     return () => { stop(); pending.forEach(clearTimeout); pending.clear(); };
   }, [db, appId, chatId, sessionId, uid]);
+
+  // 相手が何かを選んだら、自動で「一緒に見る」を開く
+  useEffect(() => {
+    if (watch?.itemId && watch.by !== uid) { setWatching(true); setBoard(false); }
+  }, [watch?.itemId, watch?.by, uid]);
 
   useEffect(() => {
     const ctx = board && canvas.current?.getContext("2d");
@@ -139,13 +153,15 @@ export default function CallFun({ db, appId, chatId, sessionId, uid }) {
   return <>
     <div className="call-fun-launch">
       <button aria-label="リアクション" aria-expanded={picker} onClick={() => setPicker(!picker)}><SmilePlus size={18} /></button>
-      <button aria-label="お絵かき" onClick={() => { setBoard(true); setPicker(false); setUnseen(false); }}>
+      <button aria-label="一緒に見る" onClick={() => { setWatching(true); setBoard(false); setPicker(false); }}><Tv size={18} /></button>
+      <button aria-label="お絵かき" onClick={() => { setWatching(false); setBoard(true); setPicker(false); setUnseen(false); }}>
         <Pencil size={18} />{unseen && <span aria-label="新しい絵があります" className="call-fun-dot" />}
       </button>
       {picker && <div className="call-fun-picker">{EMOJIS.map(e => <button key={e} aria-label={`${e} を送る`} onClick={() => react(e)}>{e}</button>)}</div>}
       {error && <button role="alert" className="call-fun-error" onClick={() => setError("")}>{error}（閉じる）</button>}
     </div>
     <div className="call-fun-float" aria-live="polite">{floating.map(f => <span key={f.id} style={{ left: f.left + "%" }}>{f.emoji}</span>)}</div>
+    {watching && <CallWatch db={db} appId={appId} chatId={chatId} sessionId={sessionId} uid={uid} blocked={blocked} watch={watch} onClose={() => setWatching(false)} />}
     {board && <section aria-label="お絵かきボード" className="call-board">
       <div className="call-board-tools">
         {COLORS.map(c => <button key={c} aria-label={`色 ${c}`} aria-pressed={!erasing && color === c} style={{ background: c }} className="call-board-color" onClick={() => { setColor(c); setErasing(false); }} />)}
