@@ -280,19 +280,23 @@ const processFileBeforeUpload = (file) => {
   });
 };
 const handleFileUpload = async (e, callback) => {
-  const files = e.target.files;
-  if (!files || files.length === 0) return;
-  const originalFile = files[0];
+  // 選んだファイルを先に配列にしてから、入力欄を空に戻す
+  const files = Array.from(e.target.files || []);
   e.target.value = "";
-  let file = originalFile;
-  if (originalFile.type.startsWith("image") && originalFile.type !== "image/gif") {
-    file = await processFileBeforeUpload(originalFile);
+  // 1件ずつ順番に送る（順番が入れ替わらず、通信も詰まりにくい）
+  for (let i = 0; i < files.length; i++) {
+    let file = files[i];
+    try {
+      if (file.type.startsWith("image") && file.type !== "image/gif") file = await processFileBeforeUpload(file);
+    } catch (err) {
+      console.error(err); // 変換できない画像は元のまま送る
+    }
+    let type = "file";
+    if (file.type.startsWith("image")) type = "image";
+    else if (file.type.startsWith("video")) type = "video";
+    else if (file.type.startsWith("audio")) type = "audio";
+    await callback("", type, file, i);
   }
-  let type = "file";
-  if (file.type.startsWith("image")) type = "image";
-  else if (file.type.startsWith("video")) type = "video";
-  else if (file.type.startsWith("audio")) type = "audio";
-  callback("", type, file);
 };
 const handleCompressedUpload = (e, callback) => {
   const files = e.target.files;
@@ -4787,14 +4791,16 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
     }
   };
   const lastVideo = useRef(null);
-  const sendMessage = async (content, type = "text", additionalData = {}, file = null) => {
+  const sendMessage = async (content, type = "text", additionalData = {}, file = null, noReply = false) => {
     if (profile?.isBanned) return showNotification("\u30A2\u30AB\u30A6\u30F3\u30C8\u304C\u5229\u7528\u505C\u6B62\u3055\u308C\u3066\u3044\u307E\u3059 \u{1F6AB}");
+    // ファイルは、ほかの送信が終わるまで待つ（まとめて送る途中で抜け落ちないように）
+    while (file && sendingRef.current) await new Promise((r) => setTimeout(r, 200));
     if ((!String(content || "").trim() && !file && type === "text") || isUploading || sendingRef.current) return;
     sendingRef.current = true;
     setIsUploading(true);
     setUploadProgress(0);
-    const currentReply = replyTo;
-    setReplyTo(null);
+    const currentReply = noReply ? null : replyTo; // 返信は1件目にだけ付ける
+    if (!noReply) setReplyTo(null);
     setStickerMenuOpen(false);
     let pendingVideo = null;
     try {
@@ -5244,17 +5250,17 @@ const ChatRoomView = ({ user, profile, allUsers, chats, activeChatId, setActiveC
       /* @__PURE__ */ jsxs("label", { className: "flex flex-col items-center gap-2 cursor-pointer", children: [
         /* @__PURE__ */ jsx("div", { className: "p-3 bg-green-50 rounded-2xl", children: /* @__PURE__ */ jsx(ImageIcon, { className: "w-6 h-6 text-green-500" }) }),
         /* @__PURE__ */ jsx("span", { className: "text-[10px] font-bold", children: "\u753B\u50CF" }),
-        /* @__PURE__ */ jsx("input", { type: "file", className: "hidden", accept: "image/*", onChange: (e) => handleFileUpload(e, (d, t, f) => sendMessage(d, t, {}, f)) })
+        /* @__PURE__ */ jsx("input", { type: "file", multiple: true, className: "hidden", accept: "image/*", onChange: (e) => handleFileUpload(e, (d, t, f, i) => sendMessage(d, t, {}, f, i > 0)) })
       ] }),
       /* @__PURE__ */ jsxs("label", { className: "flex flex-col items-center gap-2 cursor-pointer", children: [
         /* @__PURE__ */ jsx("div", { className: "p-3 bg-blue-50 rounded-2xl", children: /* @__PURE__ */ jsx(Play, { className: "w-6 h-6 text-blue-500" }) }),
         /* @__PURE__ */ jsx("span", { className: "text-[10px] font-bold", children: "\u52D5\u753B" }),
-        /* @__PURE__ */ jsx("input", { type: "file", className: "hidden", accept: "video/*", onChange: (e) => handleFileUpload(e, (d, t, f) => sendMessage(d, t, {}, f)) })
+        /* @__PURE__ */ jsx("input", { type: "file", multiple: true, className: "hidden", accept: "video/*", onChange: (e) => handleFileUpload(e, (d, t, f, i) => sendMessage(d, t, {}, f, i > 0)) })
       ] }),
       /* @__PURE__ */ jsxs("label", { className: "flex flex-col items-center gap-2 cursor-pointer", children: [
         /* @__PURE__ */ jsx("div", { className: "p-3 bg-gray-100 rounded-2xl", children: /* @__PURE__ */ jsx(Paperclip, { className: "w-6 h-6 text-gray-600" }) }),
         /* @__PURE__ */ jsx("span", { className: "text-[10px] font-bold", children: "\u30D5\u30A1\u30A4\u30EB" }),
-        /* @__PURE__ */ jsx("input", { type: "file", className: "hidden", onChange: (e) => handleFileUpload(e, (d, t, f) => sendMessage(d, t, {}, f)) })
+        /* @__PURE__ */ jsx("input", { type: "file", multiple: true, className: "hidden", onChange: (e) => handleFileUpload(e, (d, t, f, i) => sendMessage(d, t, {}, f, i > 0)) })
       ] }),
       /* @__PURE__ */ jsxs("div", { className: "flex flex-col items-center gap-2 cursor-pointer", onClick: () => setContactModalOpen(true), children: [
         /* @__PURE__ */ jsx("div", { className: "p-3 bg-yellow-50 rounded-2xl", children: /* @__PURE__ */ jsx(Contact, { className: "w-6 h-6 text-yellow-500" }) }),
