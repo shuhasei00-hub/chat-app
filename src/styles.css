@@ -98,3 +98,11 @@ body:has(.call-effect-bar) .call-fun-launch { top:72px; }
 .mascot-steps { position:fixed; inset:0; z-index:1550; pointer-events:none; }
 .mascot-steps span { position:absolute; font-size:30px; opacity:0; transform:rotate(40deg); animation:mascot-step .3s forwards; }
 @keyframes mascot-step { to { opacity:.75; } }
+.mascot-panel { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom, 0px) + 8px); z-index:1700; width:min(96vw, 400px); background:#fff; color:#111827; border:2px solid #1f2421; border-radius:18px; box-shadow:0 8px 30px #0004; padding:10px; font-size:14px; }
+.mp-head { display:flex; justify-content:space-between; font-weight:800; font-size:12px; }
+.mp-log { height:min(34vh, 260px); overflow-y:auto; margin:6px 0; }
+.mp-log p { margin:4px 0; padding:7px 10px; border-radius:12px; background:#f3f4f6; width:fit-content; max-width:85%; }
+.mp-log p.me { margin-left:auto; background:#d9fdd3; }
+.mp-row { display:flex; gap:6px; margin-top:6px; }
+.mp-row button, .mp-log button { border:1px solid #1f2421; border-radius:10px; padding:6px 10px; font-weight:700; background:#fff; }
+.mp-row input { flex:1; min-width:0; border-radius:10px; background:#f3f4f6; padding:6px 10px; font-size:16px; }

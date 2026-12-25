@@ -5,6 +5,7 @@ import { readLocal, writeLocal } from "./productivity";
 import { randomLine, reactTo } from "./mascotBrain";
 import { describe, findWatched, look as sightOf } from "./mascotEyes";
 import { askMascot, captureFace, snapshot, toScreen } from "./mascotVision";
+import MascotPanel, { addBond, persona, todayMood } from "./MascotPanel";
 
 // 画面を歩き回るマスコット。見た目は1つの SVG を毎フレーム描き直して、形と表情をなめらかに変える。
 const W = 140, H = 160, FLOOR = 150, SCALE = 0.72;
@@ -103,12 +104,14 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   const [mischief, setMischief] = useState(() => readLocal("mascotPrank") === "1");
   const [prank, setPrank] = useState(""); // いたずら中の説明（空ならしていない）
   const endPrank = useRef(null);
+  const [talk, setTalk] = useState(false);
+  const talkLog = useRef([]), pettedAt = useRef(0);
   const faceBusy = useRef(false);
   const [menu, setMenu] = useState(false);
   const [bubble, setBubble] = useState("");
   const root = useRef(null), svg = useRef(null);
   const ctx = useRef({});
-  ctx.current = { view, chatId, inCall, menu, ai, user, blocked, hidden, face, eyes };
+  ctx.current = { view, chatId, inCall, menu, ai, user, blocked, hidden, face, eyes, talk };
   const pet = useRef(null);
   if (!pet.current) pet.current = {
     x: null, y: null, tx: 0, ty: 0, action: "idle", until: 0, mood: "neutral", moodUntil: 0,
@@ -135,7 +138,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   };
 
   // AIに渡すときは、直前の自分のひとことも添えて、同じことを繰り返さないようにする
-  const ask = body => askMascot(ctx.current.user, { ...body, recent: pet.current.said });
+  const ask = body => askMascot(ctx.current.user, { ...body, recent: pet.current.said, persona: persona() });
   // about（出来事の説明）があってAI感想がONなら、決まったセリフの代わりに自分で考えて言う
   const comment = (line, about) => {
     if (!COMMENTS) return say({ ...line, text: "" });
@@ -178,7 +181,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   // いたずら: 通話中は自分のカメラを数秒隠す（オフにするだけで、勝手にオンにはしない）。それ以外は足あと
   const playPrank = () => {
     const c = ctx.current, p = pet.current;
-    if (c.hidden || c.menu || document.hidden || endPrank.current) return;
+    if (c.hidden || c.menu || c.talk || document.hidden || endPrank.current) return;
     if (document.activeElement?.matches?.("input, textarea")) return; // 文字入力中は邪魔しない
     const button = c.inCall && document.querySelector('[data-call-video][data-camera-on="true"]');
     const kinds = ["giant", "steps", "stickers"];
@@ -224,7 +227,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   useEffect(() => {
     if (!mischief || hidden) return;
     let timer;
-    const plan = seconds => { timer = setTimeout(() => { playPrank(); plan(ctx.current.inCall ? rand(90, 240) : rand(180, 480)); }, seconds * 1000); };
+    const plan = seconds => { timer = setTimeout(() => { playPrank(); plan((ctx.current.inCall ? rand(90, 240) : rand(180, 480)) * (todayMood() === "いたずらっ子" ? 0.5 : 1)); }, seconds * 1000); };
     plan(rand(8, 15));
     return () => { clearTimeout(timer); endPrank.current?.(); };
   }, [mischief, hidden, inCall]);
@@ -469,6 +472,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   if (hidden) return <button className="mascot-call" aria-label="マスコットを呼ぶ" onClick={() => toggleHidden(false)}>• –•</button>;
   return <>
     {cam && <video className="mascot-cam" aria-label="カメラ使用中" autoPlay muted playsInline ref={v => { if (v && v.srcObject !== cam) v.srcObject = cam; }} />}
+  {talk && <MascotPanel user={user} ask={ask} history={talkLog} onMood={m => feel(m, 4)} onClose={() => setTalk(false)} />}
   {prank && <>
     {(prank.kind === "steps" || prank.kind === "stickers") && <div className="mascot-steps" aria-hidden="true">{Array.from({ length: prank.kind === "steps" ? 9 : 24 }, (_, i) => <span key={i} style={prank.kind === "steps" ? { left: `${10 + i * 9 + (i % 2) * 6}%`, top: `${82 - i * 8}%`, animationDelay: `${i * 0.25}s` } : { left: `${(i % 4) * 25 + (i * 7) % 12}%`, top: `${Math.floor(i / 4) * 16 + (i * 5) % 9}%`, fontSize: 72, animationDelay: `${i * 0.08}s` }}>{prank.kind === "steps" ? "🐾" : "🍙"}</span>)}</div>}
     <button className="mascot-prank" onClick={() => endPrank.current?.()}>😈 いたずら中：{prank.note}（エラーではありません）<b>やめて</b></button>
@@ -476,7 +480,8 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   <div ref={root} className="mascot">
     {bubble && <div role="status" className="mascot-bubble">{bubble}</div>}
     {menu && <div className="mascot-menu">
-      <button onClick={() => { setMenu(false); pet.current.thoughtAt = -10; comment({ mood: "love", text: "えへへ、うれしい" }, "頭をなでてもらった"); }}>なでる</button>
+      <button onClick={() => { setMenu(false); if (Date.now() - pettedAt.current > 60000) { pettedAt.current = Date.now(); addBond(1); }
+        pet.current.thoughtAt = -10; comment({ mood: "love", text: "えへへ、うれしい" }, "頭をなでてもらった"); }}>なでる</button>
       {COMMENTS && <button aria-pressed={ai} onClick={() => {
         if (!ai && !window.confirm("AIの感想をオンにすると、開いているトークの新しい文章（相手の発言も含む）や、アプリでの出来事が Google の Gemini に送られます。無料枠では製品改善に使われることがあります。オンにしますか？")) return;
         writeLocal("mascotAi", ai ? "" : "1"); setAi(!ai); setMenu(false);
@@ -494,6 +499,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
         if (!mischief && !window.confirm("オンにすると、マスコットがときどきいたずらします。大きくなって画面をふさぐ、短いテキストファイルをダウンロードする、通話中にあなたのカメラを5秒ほどオフにする（相手にも映らなくなります）などです。オンにしますか？")) return;
         writeLocal("mascotPrank", mischief ? "" : "1"); setMischief(!mischief); setMenu(false);
       }}>いたずら: {mischief ? "ON" : "OFF"}</button>
+      <button onClick={() => { setMenu(false); setBubble(""); setTalk(true); }}>話す・遊ぶ</button>
       <button onClick={async () => {
         setMenu(false);
         say({ mood: "neutral", text: "AIに聞いてみるね…" });
