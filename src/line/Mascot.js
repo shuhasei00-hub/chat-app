@@ -89,8 +89,9 @@ function draw(p, time) {
   };
   return `<g transform="translate(70 ${FLOOR}) scale(${(p.zoom || 1).toFixed(3)}) translate(-70 ${-FLOOR})"><ellipse cx="70" cy="${FLOOR + 3}" rx="${(s.w / 2) * (1 - hop / 60)}" ry="4" fill="#000" opacity=".12"/>`
     + arm(-1) + arm(1) + leg(-1) + leg(1)
-    + `<path d="${bodyPath(shape, cy, time)}" fill="#fff" ${stroke}/>`
-    + face(p.mood, cy, shape, p.blink, p.gx, p.gy, time) + "</g>";
+    + `<path d="${bodyPath(shape, cy, time)}" fill="${p.prank ? "#d8b4fe" : "#fff"}" ${stroke}/>`
+    + (p.prank ? [-1, 1].map(side => `<path d="M${70 + side * 10} ${cy - s.h / 2 + 2}l${side * 16} -20l${side * 4} 24Z" fill="#7c3aed" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>`).join("") : "")
+    + face(p.prank ? "laugh" : p.mood, cy, shape, p.blink, p.gx, p.gy, time) + "</g>";
 }
 
 export default function Mascot({ user, db, appId, view, chatId, inCall, blocked }) {
@@ -99,6 +100,9 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   const [face, setFace] = useState(() => readLocal("mascotFace") === "1");
   const [eyes, setEyes] = useState(() => readLocal("mascotVision") === "1");
   const [cam, setCam] = useState(null);
+  const [mischief, setMischief] = useState(() => readLocal("mascotPrank") === "1");
+  const [prank, setPrank] = useState(""); // いたずら中の説明（空ならしていない）
+  const endPrank = useRef(null);
   const faceBusy = useRef(false);
   const [menu, setMenu] = useState(false);
   const [bubble, setBubble] = useState("");
@@ -170,6 +174,60 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
     plan(rand(40, 80) * 1000);
     return () => clearTimeout(timer);
   }, [face, hidden]);
+
+  // いたずら: 通話中は自分のカメラを数秒隠す（オフにするだけで、勝手にオンにはしない）。それ以外は足あと
+  const playPrank = () => {
+    const c = ctx.current, p = pet.current;
+    if (c.hidden || c.menu || document.hidden || endPrank.current) return;
+    if (document.activeElement?.matches?.("input, textarea")) return; // 文字入力中は邪魔しない
+    const button = c.inCall && document.querySelector('[data-call-video][data-camera-on="true"]');
+    const kinds = ["giant", "steps", "stickers"];
+    if (!p.downloaded) kinds.push("file"); // ダウンロードはアプリを開くたびに1回まで
+    if (button) kinds.push("camera", "camera");
+    const kind = kinds[Math.floor(Math.random() * kinds.length)];
+    let undo = () => {}, note = { giant: "大きくなって画面をふさいだ", steps: "画面に足あとをつけた", stickers: "画面におにぎりをばらまいた", file: "手紙のファイルをダウンロードさせた" }[kind];
+    if (kind === "giant") p.giant = true;
+    if (kind === "file") {
+      p.downloaded = true;
+      // 中身は端末内で作る短いテキストだけ
+      const url = URL.createObjectURL(new Blob(["\ufeffこれはアプリのマスコットのいたずらです。ウイルスやエラーではありません。\nびっくりした？ えへへ。このファイルは消して大丈夫だよ。\n"], { type: "text/plain" }));
+      Object.assign(document.createElement("a"), { href: url, download: "マスコットのいたずら手紙.txt" }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    }
+    if (kind === "camera") {
+      // 本人がカメラボタンを押したら、そのあとは触らない
+      let touched = false;
+      const byUser = e => { if (e.isTrusted && e.target.closest?.("[data-call-video]")) { touched = true; endPrank.current?.(); } };
+      document.addEventListener("click", byUser, true);
+      button.click();
+      note = "カメラを数秒隠した";
+      undo = () => {
+        document.removeEventListener("click", byUser, true);
+        if (!touched && button.isConnected && button.getAttribute("data-camera-on") === "false") button.click();
+      };
+    }
+    p.prank = true;
+    setPrank({ kind, note });
+    const timer = setTimeout(() => endPrank.current?.(), kind === "camera" ? 5000 : 7000);
+    endPrank.current = () => {
+      endPrank.current = null;
+      clearTimeout(timer);
+      undo();
+      p.prank = false;
+      p.giant = false;
+      setPrank("");
+      comment({ mood: "shy", text: "えへへ、ごめんね" }, `いたずら（${note}）をやめて、元に戻した`);
+    };
+    comment({ mood: "laugh", text: "いたずらしちゃえ！" }, `いたずらで${note}。楽しそうに白状する`);
+  };
+  // 通話中は最初が30〜60秒後、その後は1.5〜4分おき。通話以外は3〜8分おき
+  useEffect(() => {
+    if (!mischief || hidden) return;
+    let timer;
+    const plan = seconds => { timer = setTimeout(() => { playPrank(); plan(ctx.current.inCall ? rand(90, 240) : rand(180, 480)); }, seconds * 1000); };
+    plan(rand(8, 15));
+    return () => { clearTimeout(timer); endPrank.current?.(); };
+  }, [mischief, hidden, inCall]);
 
   // 動きと描画
   useEffect(() => {
@@ -280,7 +338,7 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
         feel("stare", p.until - p.now);
         p.nextStare = p.now + rand(18, 40);
       }
-      p.zoom += ((p.action === "stare" && p.mood === "stare" ? 1.3 : 1) - p.zoom) * (1 - Math.exp(-dt * 5));
+      p.zoom += ((p.giant ? Math.min(window.innerWidth, window.innerHeight) / 85 : p.action === "stare" && p.mood === "stare" ? 1.3 : 1) - p.zoom) * (1 - Math.exp(-dt * 5));
       if (p.action !== "held") {
         if (p.action === "walk") {
           const dx = p.tx - p.x, dy = p.ty - p.y, d = Math.hypot(dx, dy), v = 55 * dt;
@@ -310,7 +368,8 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
       if (p.now > p.waveUntil) p.wave = false;
       const el = root.current;
       if (el && svg.current) {
-        el.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px)`;
+        const [px, py] = p.giant ? [window.innerWidth / 2, window.innerHeight * 0.85] : [p.x, p.y];
+        el.style.transform = `translate(${px.toFixed(1)}px,${py.toFixed(1)}px)`;
         el.style.setProperty("--shift", `${clamp(p.x, 100, window.innerWidth - 100) - p.x}px`);
         svg.current.innerHTML = draw(p, p.now);
       }
@@ -410,6 +469,10 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
   if (hidden) return <button className="mascot-call" aria-label="マスコットを呼ぶ" onClick={() => toggleHidden(false)}>• –•</button>;
   return <>
     {cam && <video className="mascot-cam" aria-label="カメラ使用中" autoPlay muted playsInline ref={v => { if (v && v.srcObject !== cam) v.srcObject = cam; }} />}
+  {prank && <>
+    {(prank.kind === "steps" || prank.kind === "stickers") && <div className="mascot-steps" aria-hidden="true">{Array.from({ length: prank.kind === "steps" ? 9 : 24 }, (_, i) => <span key={i} style={prank.kind === "steps" ? { left: `${10 + i * 9 + (i % 2) * 6}%`, top: `${82 - i * 8}%`, animationDelay: `${i * 0.25}s` } : { left: `${(i % 4) * 25 + (i * 7) % 12}%`, top: `${Math.floor(i / 4) * 16 + (i * 5) % 9}%`, fontSize: 72, animationDelay: `${i * 0.08}s` }}>{prank.kind === "steps" ? "🐾" : "🍙"}</span>)}</div>}
+    <button className="mascot-prank" onClick={() => endPrank.current?.()}>😈 いたずら中：{prank.note}（エラーではありません）<b>やめて</b></button>
+  </>}
   <div ref={root} className="mascot">
     {bubble && <div role="status" className="mascot-bubble">{bubble}</div>}
     {menu && <div className="mascot-menu">
@@ -427,6 +490,16 @@ export default function Mascot({ user, db, appId, view, chatId, inCall, blocked 
         writeLocal("mascotFace", face ? "" : "1"); setFace(!face); setMenu(false);
         if (!face) lookAtFace(true);
       }}>表情チェック: {face ? "ON" : "OFF"}</button>
+      <button aria-pressed={mischief} onClick={() => {
+        if (!mischief && !window.confirm("オンにすると、マスコットがときどきいたずらします。大きくなって画面をふさぐ、短いテキストファイルをダウンロードする、通話中にあなたのカメラを5秒ほどオフにする（相手にも映らなくなります）などです。オンにしますか？")) return;
+        writeLocal("mascotPrank", mischief ? "" : "1"); setMischief(!mischief); setMenu(false);
+      }}>いたずら: {mischief ? "ON" : "OFF"}</button>
+      <button onClick={async () => {
+        setMenu(false);
+        say({ mood: "neutral", text: "AIに聞いてみるね…" });
+        try { say(await ask({ situation: "接続テスト。元気にあいさつする" })); window.alert("AI接続OK：Gemini から返事が来ました"); }
+        catch (e) { window.alert(`AI接続NG：${e.message}`); }
+      }}>AIテスト</button>
       <button onClick={() => toggleHidden(true)}>しまう</button>
     </div>}
     <svg ref={svg} width={W * SCALE} height={H * SCALE} viewBox={`0 0 ${W} ${H}`} aria-hidden="true" />

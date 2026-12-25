@@ -59,7 +59,10 @@ export const onRequestPost = async ({ request, env }) => {
       }),
       signal: AbortSignal.timeout(kind ? 20000 : 8000),
     });
-    if (!res.ok) return json({ error: `Gemini: ${res.status}` }, 502);
+    if (!res.ok) {
+      const detail = (await res.json().catch(() => null))?.error?.message || "";
+      return json({ error: `Gemini: ${res.status} ${detail}`.slice(0, 200) }, 502);
+    }
     const data = await res.json();
     const out = JSON.parse((data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join(""));
     const line = String(out.text || "").slice(0, 60);

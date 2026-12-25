@@ -1220,7 +1220,7 @@ const toggleScreenShare = async () => {
         /* @__PURE__ */ jsx(PhoneOff, { className: "w-8 h-8" }),
         /* @__PURE__ */ jsx("span", { className: "text-[10px] font-bold", children: "\u7D42\u4E86" })
       ] }),
-      /* @__PURE__ */ jsx("button", { onClick: toggleVideo, disabled: cameraBusy, "data-call-video": true, "aria-label": videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", title: videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full flex items-center justify-center transition-all ${isVideoOff ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"}`, children: isVideoOff ? /* @__PURE__ */ jsx(VideoOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Video, { className: "w-6 h-6" }) })
+      /* @__PURE__ */ jsx("button", { onClick: toggleVideo, disabled: cameraBusy, "data-call-video": true, "data-camera-on": videoMode && !isVideoOff && !isScreenSharing && !cameraBusy, "aria-label": videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", title: videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full flex items-center justify-center transition-all ${isVideoOff ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"}`, children: isVideoOff ? /* @__PURE__ */ jsx(VideoOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Video, { className: "w-6 h-6" }) })
     ] })
   ] });
 };
@@ -1658,7 +1658,7 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
         /* @__PURE__ */ jsx(PhoneOff, { className: "w-8 h-8" }),
         /* @__PURE__ */ jsx("span", { className: "text-[10px] font-bold", children: "\u7D42\u4E86" })
       ] }),
-      /* @__PURE__ */ jsx("button", { onClick: toggleVideo, disabled: cameraBusy, "data-call-video": true, "aria-label": videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", title: videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${isVideoOff ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isVideoOff ? /* @__PURE__ */ jsx(VideoOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Video, { className: "w-6 h-6" }) })
+      /* @__PURE__ */ jsx("button", { onClick: toggleVideo, disabled: cameraBusy, "data-call-video": true, "data-camera-on": videoMode && !isVideoOff && !isScreenSharing && !cameraBusy, "aria-label": videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", title: videoMode ? "カメラのオン・オフ" : "ビデオに切り替え", className: `w-12 h-12 sm:w-16 sm:h-16 shrink-0 rounded-full ${isVideoOff ? "bg-white text-black" : "bg-gray-700 text-white hover:bg-gray-600"} shadow-lg transform hover:scale-110 transition-all flex items-center justify-center`, children: isVideoOff ? /* @__PURE__ */ jsx(VideoOff, { className: "w-6 h-6" }) : /* @__PURE__ */ jsx(Video, { className: "w-6 h-6" }) })
     ] })
   ] });
 };

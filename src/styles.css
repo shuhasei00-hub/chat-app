@@ -92,3 +92,9 @@ body:has(.call-effect-bar) .call-fun-launch { top:72px; }
 .call-watch-tap { position:absolute; background:#06c755; }
 
 .mascot-cam { position:fixed; top:calc(env(safe-area-inset-top, 0px) + 8px); right:8px; width:96px; height:128px; object-fit:cover; transform:scaleX(-1); border:3px solid #e5383b; border-radius:14px; }
+
+.mascot-prank { position:fixed; left:50%; transform:translateX(-50%); top:calc(env(safe-area-inset-top, 0px) + 8px); z-index:1700; width:max-content; max-width:92vw; background:#7c3aed; color:#fff; border-radius:16px; padding:8px 14px; font-size:12px; font-weight:700; }
+.mascot-prank b { display:inline-block; margin-left:8px; background:#fff; color:#7c3aed; border-radius:10px; padding:2px 8px; }
+.mascot-steps { position:fixed; inset:0; z-index:1550; pointer-events:none; }
+.mascot-steps span { position:absolute; font-size:30px; opacity:0; transform:rotate(40deg); animation:mascot-step .3s forwards; }
+@keyframes mascot-step { to { opacity:.75; } }
