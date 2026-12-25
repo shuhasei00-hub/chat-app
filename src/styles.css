@@ -62,3 +62,8 @@ body {
 .call-board-confirm button { background:#fff; color:#111827; padding:6px 14px; border-radius:14px; }
 .call-board-area { flex:1; min-height:0; container-type:size; display:flex; align-items:center; justify-content:center; }
 .call-board-area canvas { width:min(100cqw,75cqh); aspect-ratio:3/4; background:#fff; border-radius:12px; touch-action:none; cursor:crosshair; }
+/* エフェクト選択バーは通話画面より手前にあるので、お絵かき中は隠し、左上のボタンは下にずらす */
+body:has(.call-board) .call-effect-bar { display:none; }
+body:has(.call-effect-bar) .call-fun-launch { top:72px; }
+/* 映像の左右反転（通話の便利機能で切り替え） */
+.call-flip-self video:not([data-call-remote]), .call-flip-remote video[data-call-remote] { transform:scaleX(-1); }

@@ -15,6 +15,9 @@ export default function CallTools({ uid, chatId, room, pcRef, pcsRef, localStrea
   const [awakeActive, setAwakeActive] = useState(false);
   const [noise, setNoise] = useState(null);
   const [noiseBusy, setNoiseBusy] = useState(false);
+  // 映像の左右反転（この端末の表示だけ。相手に送る映像は変わらない）
+  const [flipSelf, setFlipSelf] = useState(() => readLocal("callFlipSelf") === "1");
+  const [flipRemote, setFlipRemote] = useState(() => readLocal("callFlipRemote") === "1");
   const noteKey = callNoteKey(uid, chatId);
   const [note, setNote] = useState(() => readLocal(noteKey));
   const noteField = useRef(null);
@@ -60,6 +63,12 @@ export default function CallTools({ uid, chatId, room, pcRef, pcsRef, localStrea
     root?.addEventListener("loadedmetadata", apply, true);
     return () => root?.removeEventListener("loadedmetadata", apply, true);
   }, [volume, mediaRootRef]);
+
+  useEffect(() => {
+    // 画面共有中の自分の表示は、文字が逆にならないように反転しない
+    mediaRootRef.current?.classList.toggle("call-flip-self", flipSelf && !isScreenSharing);
+    mediaRootRef.current?.classList.toggle("call-flip-remote", flipRemote);
+  }, [flipSelf, flipRemote, isScreenSharing, mediaRootRef]);
 
   useEffect(() => {
     if (!awake) { setAwakeActive(false); return; }
@@ -116,6 +125,10 @@ export default function CallTools({ uid, chatId, room, pcRef, pcsRef, localStrea
       <header><strong>通話の便利機能</strong><button aria-label="通話の便利機能を閉じる" onClick={() => setOpen(false)}><X size={22} /></button></header>
       <p className="call-tools-status">{stats.label} · 接続相手 {stats.connected} 人 · {formatDuration(seconds)}<br />往復遅延: {stats.rtt === null ? "測定待ち / 非対応" : `${stats.rtt} ms`}</p>
       {notice && <p role="status" className="call-tools-status">{notice}</p>}
+      <div className="call-tools-actions">
+        <button aria-pressed={flipSelf} onClick={() => { writeLocal("callFlipSelf", flipSelf ? "" : "1"); setFlipSelf(!flipSelf); }}>自分の映像を左右反転: {flipSelf ? "ON" : "OFF"}</button>
+        <button aria-pressed={flipRemote} onClick={() => { writeLocal("callFlipRemote", flipRemote ? "" : "1"); setFlipRemote(!flipRemote); }}>相手の映像を左右反転: {flipRemote ? "ON" : "OFF"}</button>
+      </div>
       <label>相手の音量 {volume}%<input aria-label="相手の音量" type="range" min="0" max="100" value={volume} onChange={e => setVolume(Number(e.target.value))} /></label>
       <p className="call-tools-help">端末が音量変更に対応しない場合は、本体の音量ボタンを使ってください。</p>
       <button disabled={noise === null || noiseBusy} onClick={toggleNoise}>マイクのノイズ抑制: {noise === null ? "非対応 / マイク待ち" : noise ? "ON" : "OFF"}</button>
