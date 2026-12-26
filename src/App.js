@@ -1200,9 +1200,9 @@ const toggleScreenShare = async () => {
   return /* @__PURE__ */ jsxs("div", { ref: mediaRootRef, className: "fixed inset-0 z-[1000] bg-black flex flex-col animate-in fade-in", style: { backgroundImage: backgroundUrl ? `url(${backgroundUrl})` : "none", backgroundSize: "cover" }, children: [
       jsx(CallFun, { db, appId, chatId, sessionId, uid: user.uid, blocked: room?.profile?.blockedUsers }),
       jsx(CallTools, { uid: user.uid, chatId, room, pcRef, localStreamRef, mediaRootRef, isMuted, isScreenSharing }),
-    /* @__PURE__ */ jsxs("div", { className: "call-media min-h-0 relative flex-1 flex items-center justify-center backdrop-blur-md bg-black/30", children: [
+    /* @__PURE__ */ jsxs("div", { className: `call-media min-h-0 relative flex-1 flex items-center justify-center backdrop-blur-md bg-black/30 ${videoMode ? "call-split" : ""}`, children: [
       /* @__PURE__ */ jsx("audio", { "data-call-remote": true, ref: remoteAudioRef, autoPlay: true, playsInline: true, className: "hidden" }),
-      remoteStream && hasRemoteVideo ? /* @__PURE__ */ jsx("video", { "data-call-remote": true, ref: remoteVideoRef, autoPlay: true, playsInline: true, className: "w-full h-full object-cover" }) : /* @__PURE__ */ jsxs("div", { className: "text-white flex flex-col items-center gap-4", children: [
+      remoteStream && hasRemoteVideo ? /* @__PURE__ */ jsx("video", { "data-call-remote": true, ref: remoteVideoRef, autoPlay: true, playsInline: true, className: "call-half w-full h-full object-cover" }) : /* @__PURE__ */ jsxs("div", { className: "call-half text-white flex flex-col items-center justify-center gap-4", children: [
         /* @__PURE__ */ jsx("div", { className: "w-20 h-20 rounded-full bg-gray-700 flex items-center justify-center animate-pulse", children: /* @__PURE__ */ jsx(User, { className: "w-10 h-10" }) }),
         /* @__PURE__ */ jsx("p", { className: "font-bold text-lg drop-shadow-md", children: remoteStream ? videoMode ? "\u30D3\u30C7\u30AA\u3092\u53D7\u4FE1\u4E2D..." : "\u97F3\u58F0\u901A\u8A71\u4E2D..." : "\u63A5\u7D9A\u4E2D..." })
       ] }),
@@ -1211,7 +1211,7 @@ const toggleScreenShare = async () => {
         /* @__PURE__ */ jsx(Volume2, { className: "w-4 h-4 inline mr-1" }),
         "\u97F3\u58F0\u3092\u518D\u751F"
             ] }),
-      videoMode && /* @__PURE__ */ jsxs("div", { className: "absolute top-4 right-4 w-32 h-48 bg-black rounded-xl overflow-hidden border-2 border-white shadow-lg transition-all", children: [
+      videoMode && /* @__PURE__ */ jsxs("div", { className: "call-half relative bg-black overflow-hidden", children: [
         /* @__PURE__ */ jsx("video", { ref: localVideoRef, autoPlay: true, playsInline: true, muted: true, className: "w-full h-full object-cover", style: { filter: getFilterStyle(activeEffect) } }),
         activeEffect && activeEffect !== "Normal" && /* @__PURE__ */ jsx("div", { className: "absolute bottom-1 left-1 bg-black/50 text-white text-[8px] px-1 rounded", children: activeEffect })
       ] })
@@ -1232,6 +1232,8 @@ const toggleScreenShare = async () => {
 const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled = true, activeEffect, backgroundUrl, effects = [] }) => {
   const [participants, setParticipants] = useState([]);
   const [remoteStreams, setRemoteStreams] = useState({});
+  const [lostPeers, setLostPeers] = useState([]); // 通信が切れたままの相手
+  const peerUnsubsRef = useRef(new Map());
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOff, setIsVideoOff] = useState(!isVideoEnabled);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
@@ -1429,6 +1431,18 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
       }
     });
     unsubscribersRef.current.push(unsubPair);
+    peerUnsubsRef.current.set(remoteUid, [unsubPair]);
+    // アプリを閉じるなどで急にいなくなった相手は、8秒たっても戻らなければ枠を消す
+    let wasConnected = false, lostTimer = null;
+    pc.onconnectionstatechange = () => {
+      clearTimeout(lostTimer);
+      if (pc.connectionState === "connected") {
+        wasConnected = true;
+        setLostPeers((prev) => prev.filter((id) => id !== remoteUid));
+      } else if (wasConnected && ["disconnected", "failed"].includes(pc.connectionState)) {
+        lostTimer = setTimeout(() => setLostPeers((prev) => [...new Set([...prev, remoteUid])]), 8000);
+      }
+    };
 
     const unsubCandidates = onSnapshot(candidatesCol, (snap) => {
       let seen = seenCandidateIdsRef.current.get(remoteUid);
@@ -1449,12 +1463,32 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
       });
     });
     unsubscribersRef.current.push(unsubCandidates);
+    peerUnsubsRef.current.get(remoteUid)?.push(unsubCandidates);
   }, [chatId, sessionId, user.uid]);
 
   useEffect(() => {
     if (!sessionId) return;
     participants.forEach((p) => {
       if (p?.uid && p.uid !== user.uid) ensurePeer(p.uid);
+    });
+    // 抜けた人の接続と枠を消す。入り直せるように、接続用のデータも消す
+    const present = new Set(participants.map((p) => p.uid));
+    pcsRef.current.forEach((pc, uid) => {
+      if (present.has(uid)) return;
+      peerUnsubsRef.current.get(uid)?.forEach((off) => off());
+      peerUnsubsRef.current.delete(uid);
+      pc.onicecandidate = null;
+      pc.ontrack = null;
+      pc.onconnectionstatechange = null;
+      pc.close();
+      pcsRef.current.delete(uid);
+      seenCandidateIdsRef.current.delete(uid);
+      const pairRef = doc(db, "artifacts", appId, "public", "data", "chats", chatId, "group_calls", sessionId, "pairs", getPairId(user.uid, uid));
+      getDocs(collection(pairRef, "candidates"))
+        .then((snap) => Promise.all(snap.docs.map((d) => deleteDoc(d.ref))))
+        .then(() => deleteDoc(pairRef))
+        .catch((e) => console.warn("pair cleanup failed:", e));
+      setRemoteStreams((prev) => { const next = { ...prev }; delete next[uid]; return next; });
     });
   }, [participants, ensurePeer, sessionId, user.uid]);
 
@@ -1605,10 +1639,10 @@ const GroupCallView = ({ user, chatId, room, callData, onEndCall, isVideoEnabled
   };
 
   const tiles = useMemo(() => {
-    const remotes = Object.entries(remoteStreams).map(([uid, stream]) => ({ uid, stream, isLocal: false }));
+    const remotes = Object.entries(remoteStreams).filter(([uid]) => !lostPeers.includes(uid)).map(([uid, stream]) => ({ uid, stream, isLocal: false }));
     const local = { uid: user.uid, stream: localStreamRef.current, isLocal: true };
     return [local, ...remotes];
-  }, [remoteStreams, user.uid]);
+  }, [remoteStreams, lostPeers, user.uid]);
 
   const cols = useMemo(() => {
     const n = tiles.length;
